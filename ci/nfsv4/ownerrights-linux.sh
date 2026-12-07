@@ -4,8 +4,24 @@
 # nfs4_setfacl, so the who string goes through the server both ways.  For
 # each action as a member: rc, the ACL, the content, and whether the other
 # member can still read and write.  ownerrights-linux.sh OUT [TAG]
+#
+# With SRVACL set, for a server whose acl attribute does not carry
+# OWNER_RIGHTS@ (vfs.generic.acl_nfs4_extwho=0): the ACE is put on the
+# area on the server, and counted there, by the tree's setfacl and
+# getfacl; everything else is as without.  PFX names the areas apart.
+#
+# The workflow runs this three times: for 4.1, for 4.0, and for 4.0 again
+# as "inherit" after the tests of exclusive creates.  Those are the
+# control for ACL_TYPE_NFS4X and the xdacl, so the first sets the server
+# as it was before them: the acl carries OWNER_RIGHTS@, and a create's ACL
+# is set as RFC 8881 s6.4.3 has it.  The second goes on to
+# ownerrights-xdacl.sh, in a step with no time limit of its own.  The
+# third leaves the server with its switches as they come and the xdacl
+# served, for the FreeBSD client that the workflow runs next, and
+# ownerrights-truth.sh running for it.
 OUT=$1
 VERS=${VERS:-4.1}
+[ -n "${2:-}" ] || ssh netbsd 'sysctl -w vfs.generic.acl_nfs4_extwho=1; sysctl -w vfs.nfsv4.create_acl_asgiven=1; sysctl -w vfs.nfsv4.xdacl=0'
 LOG=$OUT/ownerrights-linux-$VERS${2:+-$2}.txt
 sudo apt-get install -y -q nfs-common nfs4-acl-tools attr rsync vim-tiny >/dev/null 2>&1
 sudo modprobe nfs || {
@@ -27,7 +43,14 @@ m=/mnt/or
 sudo mkdir -p $m
 GRP='rwaDdxtTnNcy'	# members: everything but write_acl (C) and write_owner (o)
 nproj() { sudo nfs4_getfacl "$1" 2>/dev/null | grep -c ':3000:'; }
-nori() { sudo nfs4_getfacl "$1" 2>/dev/null | grep -c 'OWNER_RIGHTS@'; }
+nori() {
+	if [ -n "${SRVACL:-}" ]; then
+		ssh netbsd "/var/tmp/aclu/getfacl -q '/tank/x${1#$m}'" 2>/dev/null |
+		    grep -c 'owner_rights@'
+	else
+		sudo nfs4_getfacl "$1" 2>/dev/null | grep -c 'OWNER_RIGHTS@'
+	fi
+}
 as() { o=$(sudo -u "$1" sh -c "$2" 2>&1 </dev/null); r=$?
 	echo "  rc=$r $1: $2" | cut -c1-120
 	[ -z "$o" ] || echo "$o" | head -4 | sed 's/^/    out: /' | cut -c1-150; }
@@ -46,8 +69,17 @@ try() { d=$1; u=$2; shift 2; f=$d/f; fresh $f; as $u "$*"; state $f; }
 area() { # dir label extra-aces
 	d=$1; echo; echo "##### $2 ($d)"
 	sudo mkdir -p $d; sudo chown 0:3000 $d; sudo chmod 770 $d
-	sudo nfs4_setfacl -s "A::OWNER@:rwaDdxtTnNcCoy,A:fdg:3000:$GRP$3" $d
-	echo "  nfs4_setfacl rc=$?"; sudo nfs4_getfacl $d | sed 's/^/    /'
+	if [ -n "${SRVACL:-}" ] && [ -n "$3" ]; then
+		sudo nfs4_setfacl -s "A::OWNER@:rwaDdxtTnNcCoy,A:fdg:3000:$GRP" $d
+		echo "  nfs4_setfacl rc=$?"
+		ssh netbsd "/var/tmp/aclu/setfacl -a 2 owner_rights@:c:fd:allow /tank/x/$(basename $d)"
+		echo "  setfacl on the server rc=$?"
+		ssh netbsd "/var/tmp/aclu/getfacl -q /tank/x/$(basename $d)" | sed 's/^/    server: /'
+	else
+		sudo nfs4_setfacl -s "A::OWNER@:rwaDdxtTnNcCoy,A:fdg:3000:$GRP$3" $d
+		echo "  nfs4_setfacl rc=$?"
+	fi
+	sudo nfs4_getfacl $d | sed 's/^/    /'
 	ssh netbsd "ls -ld /tank/x/$(basename $d)"
 	printf 'xx\n' > /tmp/src; chmod 644 /tmp/src; touch -d 2026-01-01 /tmp/src
 	(cd /tmp; rm -rf tt; mkdir tt; cp -p src tt/f; tar cf t.tar -C tt f)
@@ -88,8 +120,14 @@ area() { # dir label extra-aces
 	sudo mount -v -t nfs -o vers=$VERS,proto=tcp,port=2049,addr=127.0.0.1,clientaddr=127.0.0.1,sec=sys,hard,timeo=100,retrans=2 \
 	    127.0.0.1:/tank/x $m || exit 1
 	ssh netbsd 'LD_LIBRARY_PATH=/lib zpool get -H feature@acl_owner_rights tank'
-	area $m/or 'OWNER_RIGHTS@ read_acl only' ',A:fd:OWNER_RIGHTS@:c'
-	area $m/stock 'no OWNER_RIGHTS@' ''
+	area $m/${PFX:-}or 'OWNER_RIGHTS@ read_acl only' ',A:fd:OWNER_RIGHTS@:c'
+	area $m/${PFX:-}stock 'no OWNER_RIGHTS@' ''
 	ssh netbsd 'LD_LIBRARY_PATH=/lib zpool get -H feature@acl_owner_rights tank'
 	sudo umount $m
 } 2>&1 | tee "$LOG"
+if [ -z "${2:-}" ] && [ "$VERS" = 4.0 ]; then
+	sh ci/nfsv4/ownerrights-xdacl.sh "$OUT"
+elif [ "${2:-}" = inherit ]; then
+	ssh netbsd 'sysctl -w vfs.generic.acl_nfs4_extwho=0; sysctl -w vfs.nfsv4.create_acl_asgiven=0; sysctl -w vfs.nfsv4.xdacl=1
+	    nohup sh /var/tmp/nfsv4/ownerrights-truth.sh /tank/x/or </dev/null >/dev/null 2>&1 &'
+fi

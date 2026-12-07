@@ -40,4 +40,21 @@ echo "--- root writes the ACL back as FreeBSD read it (getfacl | setfacl -M), th
 fresh $m/f; getfacl -q $m/f > /tmp/acl.txt; echo "  getfacl rc=$? lines=$(wc -l < /tmp/acl.txt)"; cat /tmp/acl.txt | sed 's/^/    /'
 setfacl -b -M /tmp/acl.txt $m/f; echo "  setfacl -M rc=$?"; getfacl -q $m/f 2>&1 | sed 's/^/    /'
 fresh $m/g; setfacl -m u:out:r::allow $m/g; echo "  setfacl -m rc=$?"; getfacl -q $m/g 2>&1 | sed 's/^/    /'
+# Where the acl attribute does not carry OWNER_RIGHTS@ nothing here can
+# show whether it is still on the two files, but the owner can tell: with
+# it, and with no owner@ entry that grants write_acl in so many words, as
+# there is none on a file made in the area, the chmod is EPERM.
+echo "--- the owner's chmod of the two files root wrote the ACL of"
+as m1 "chmod 600 $m/f"; as m1 "chmod 600 $m/g"
+# ownerrights-truth.sh on the server, if it is running, reads the names in
+# ask and leaves what the tree's getfacl says of them in answer.  The
+# client may go on believing for a while that answer is not there.
+echo "--- the ACLs of the two as the server has them"
+fresh $m/f; getfacl -q $m/f > /tmp/acl.txt; setfacl -b -M /tmp/acl.txt $m/f
+fresh $m/g; setfacl -m u:out:r::allow $m/g
+fresh $m/h; setfacl -b $m/h; echo "  setfacl -b on a third rc=$?"
+echo "f g h" > $m/ask
+i=0; while [ $i -lt 90 ] && ! cat $m/answer > /tmp/answer 2>/dev/null; do sleep 2; i=$((i + 2)); ls $m >/dev/null; done
+if [ -s /tmp/answer ]; then sed 's/^/    server: /' /tmp/answer; else echo "    (no answer)"; fi
+rm -f $m/answer $m/ask
 umount /mnt

@@ -1,6 +1,13 @@
 #!/bin/sh
 # Cross build a trunk kernel if the cache has none (kernel), or the
 # modules under test (modules).  build.sh kernel|modules WORK OUT
+#
+# The workflow keeps the kernel under a key made of this file and a list
+# of sources.  sys/kern/subr_acl_nfs4.c, sys/sys/acl.h, sys/sys/unistd.h
+# and sys/conf/files are not in that list, and the kernel must have them
+# as they are here (ACL_TYPE_NFS4X): when one of them changes, so must
+# the line below.
+# kernel sources of: 2026-12-08, 1
 set -eu
 WHAT=$1; W=$2; OUT=$3
 T=$W/tools; O=$W/obj; J=$(nproc)
