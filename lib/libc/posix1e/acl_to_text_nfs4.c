@@ -105,6 +105,10 @@ format_who(char *str, size_t size, const acl_entry_t entry, int numeric)
 		snprintf(str, size, "everyone@");
 		break;
 
+	case ACL_OWNER_RIGHTS:
+		snprintf(str, size, "owner_rights@");
+		break;
+
 	default:
 		return (-1);
 	}
@@ -157,6 +161,7 @@ format_additional_id(char *str, size_t size, const acl_entry_t entry)
 	case ACL_USER_OBJ:
 	case ACL_GROUP_OBJ:
 	case ACL_EVERYONE:
+	case ACL_OWNER_RIGHTS:
 		str[0] = '\0';
 		break;
 

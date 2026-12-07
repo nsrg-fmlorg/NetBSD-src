@@ -206,6 +206,7 @@ acl_set_tag_type(acl_entry_t entry_d, acl_tag_t tag_type)
 		_entry_brand_as(entry_d, ACL_BRAND_POSIX);
 		break;
 	case ACL_EVERYONE:
+	case ACL_OWNER_RIGHTS:
 		if (!_entry_brand_may_be(entry_d, ACL_BRAND_NFS4)) {
 			errno = EINVAL;
 			return (-1);
@@ -222,6 +223,7 @@ acl_set_tag_type(acl_entry_t entry_d, acl_tag_t tag_type)
 	case ACL_MASK:
 	case ACL_OTHER:
 	case ACL_EVERYONE:
+	case ACL_OWNER_RIGHTS:
 		entry_d->ae_tag = tag_type;
 		return (0);
 	}

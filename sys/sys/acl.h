@@ -167,6 +167,12 @@ typedef void *acl_t;
 #define	ACL_OTHER		0x00000020
 #define	ACL_OTHER_OBJ		ACL_OTHER
 #define	ACL_EVERYONE		0x00000040
+/*
+ * OWNER_RIGHTS@, draft-ietf-nfsv4-acls-update-06 8.4.3: matches like
+ * ACL_USER_OBJ, and cancels what the owner holds without any ACE.  NFSv4
+ * ACLs only.
+ */
+#define	ACL_OWNER_RIGHTS	0x00000080
 
 /*
  * Possible valid values for ae_entry_type field, valid only for NFSv4 ACLs.

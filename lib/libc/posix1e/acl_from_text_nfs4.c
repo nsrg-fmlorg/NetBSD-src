@@ -69,6 +69,8 @@ parse_tag(const char *str, acl_entry_t entry, int *need_qualifier)
 		return (acl_set_tag_type(entry, ACL_GROUP_OBJ));
 	if (strcmp(str, "everyone@") == 0)
 		return (acl_set_tag_type(entry, ACL_EVERYONE));
+	if (strcmp(str, "owner_rights@") == 0)
+		return (acl_set_tag_type(entry, ACL_OWNER_RIGHTS));
 
 	*need_qualifier = 1;
 

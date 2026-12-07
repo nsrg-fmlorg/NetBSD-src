@@ -82,14 +82,10 @@ static const struct {
 };
 
 /*
- * OWNER_RIGHTS@, draft-ietf-nfsv4-acls-update-06 8.4.3: the tag the OpenZFS
- * port gives it.  <sys/acl.h> does not have it yet, and a file system that
- * does not know it refuses the ACL in acl_nfs4_check().
+ * s6.2.1.5, and OWNER_RIGHTS@ of draft-ietf-nfsv4-acls-update-06 8.4.3.  A
+ * file system that does not know that one refuses the ACL in
+ * acl_nfs4_check().
  */
-#ifndef ACL_OWNER_RIGHTS
-#define	ACL_OWNER_RIGHTS	0x00000080
-#endif
-
 static const struct {
 	const char	*as_who;
 	acl_tag_t	as_tag;

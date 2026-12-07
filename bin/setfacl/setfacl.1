@@ -312,7 +312,15 @@ specifying the access granted to the owner of the file;
 .Dq Li group@
 specifying the access granted to the file owning group;
 .Dq Li everyone@
-specifying everyone.
+specifying everyone;
+.Dq Li owner_rights@
+specifying the access granted to the owner of the file, where the
+owner also loses the
+.Dq Li read_acl
+and
+.Dq Li write_acl
+it would otherwise hold without any entry, on file systems that
+support it.
 Note that
 .Dq Li everyone@
 is not the same as traditional Unix
@@ -327,8 +335,9 @@ user name, or GID or group name.
 In entries whose tag type is one of
 .Dq Li owner@ ,
 .Dq Li group@ ,
-or
 .Dq Li everyone@ ,
+or
+.Dq Li owner_rights@ ,
 this field is omitted altogether, including the trailing comma.
 .It Ar "access permissions"
 Access permissions may be specified in either short or long form.
