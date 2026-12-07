@@ -321,6 +321,11 @@ and
 .Dq Li write_acl
 it would otherwise hold without any entry, on file systems that
 support it.
+A program that asks for the ACL as
+.Dv ACL_TYPE_NFS4
+rather than
+.Dv ACL_TYPE_NFS4X
+is not shown such an entry, and the ACL it sets keeps the entry.
 Note that
 .Dq Li everyone@
 is not the same as traditional Unix

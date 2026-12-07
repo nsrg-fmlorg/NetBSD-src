@@ -127,7 +127,7 @@ _acl_type_not_valid_for_acl(const acl_t acl, acl_type_t type)
 
 	switch (_acl_brand(acl)) {
 	case ACL_BRAND_NFS4:
-		if (type == ACL_TYPE_NFS4)
+		if (type == ACL_TYPE_NFS4 || type == ACL_TYPE_NFS4X)
 			return (0);
 		break;
 
@@ -149,6 +149,7 @@ _acl_brand_from_type(acl_t acl, acl_type_t type)
 
 	switch (type) {
 	case ACL_TYPE_NFS4:
+	case ACL_TYPE_NFS4X:
 		_acl_brand_as(acl, ACL_BRAND_NFS4);
 		break;
 	case ACL_TYPE_ACCESS:

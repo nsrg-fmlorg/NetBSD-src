@@ -210,6 +210,17 @@ print_acl(char *path, acl_type_t type, int hflag, int iflag, int nflag,
 			return (-1);
 		}
 		type = ACL_TYPE_NFS4;
+		/*
+		 * Every entry, owner_rights@ among them, where the file
+		 * system has them.  A kernel without ACL_TYPE_NFS4X does
+		 * not know the name and says EINVAL.
+		 */
+		if (hflag)
+			ret = lpathconf(path, _PC_ACL_NFS4X);
+		else
+			ret = pathconf(path, _PC_ACL_NFS4X);
+		if (ret > 0)
+			type = ACL_TYPE_NFS4X;
 	} else if (ret < 0 && errno != EINVAL) {
 		warn("%s: pathconf(..., _PC_ACL_NFS4) failed", path);
 		return (-1);

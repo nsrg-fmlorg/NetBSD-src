@@ -181,6 +181,7 @@ handle_file(FTS *ftsp, FTSENT *file)
 {
 	acl_t acl, nacl;
 	acl_entry_t unused_entry;
+	acl_type_t io_type;
 	int local_error, ret;
 	struct sf_entry *entry;
 	bool follow_symlink;
@@ -231,10 +232,25 @@ handle_file(FTS *ftsp, FTSENT *file)
 		    file->fts_path);
 	}
 
+	/*
+	 * Read and set every entry, owner_rights@ among them, where the
+	 * file system has them.  A kernel without ACL_TYPE_NFS4X does not
+	 * know the name and says EINVAL.
+	 */
+	io_type = acl_type;
+	if (acl_type == ACL_TYPE_NFS4) {
+		if (follow_symlink)
+			ret = pathconf(file->fts_accpath, _PC_ACL_NFS4X);
+		else
+			ret = lpathconf(file->fts_accpath, _PC_ACL_NFS4X);
+		if (ret > 0)
+			io_type = ACL_TYPE_NFS4X;
+	}
+
 	if (follow_symlink)
-		acl = acl_get_file(file->fts_accpath, acl_type);
+		acl = acl_get_file(file->fts_accpath, io_type);
 	else
-		acl = acl_get_link_np(file->fts_accpath, acl_type);
+		acl = acl_get_link_np(file->fts_accpath, io_type);
 	if (acl == NULL) {
 		if (follow_symlink)
 			warn("%s: acl_get_file() failed", file->fts_path);
@@ -337,12 +353,12 @@ handle_file(FTS *ftsp, FTSENT *file)
 		warnx("%s: failed to set ACL mask", file->fts_path);
 		ret = 1;
 	} else if (follow_symlink) {
-		if (acl_set_file(file->fts_accpath, acl_type, acl) == -1) {
+		if (acl_set_file(file->fts_accpath, io_type, acl) == -1) {
 			warn("%s: acl_set_file() failed", file->fts_path);
 			ret = 1;
 		}
 	} else {
-		if (acl_set_link_np(file->fts_accpath, acl_type, acl) == -1) {
+		if (acl_set_link_np(file->fts_accpath, io_type, acl) == -1) {
 			warn("%s: acl_set_link_np() failed", file->fts_path);
 			ret = 1;
 		}
