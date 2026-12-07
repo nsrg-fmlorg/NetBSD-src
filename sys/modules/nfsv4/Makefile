@@ -86,6 +86,15 @@ CPPFLAGS+=	-DNFSV4_CB_VERS1
 # set: nothing is known to need it.  See nfsv4_acl.c.
 #CPPFLAGS+=	-DNFSV4_CREATE_MODE_MASK
 #
+# A CREATE or OPEN that gives an ACL in a directory that hands
+# OWNER_RIGHTS@ down is refused, and the SETATTR after an EXCLUSIVE4
+# create is let past the file's ACL for the mode only, against RFC 8881
+# s6.4.3's SHOULD NOT of inheritance when an ACL is given and its SHOULD
+# of letting that SETATTR succeed.  NFSV4_CREATE_ACL_ASGIVEN: set the ACL
+# as that text has it.  Not set: vfs.nfsv4.create_acl_asgiven turns it
+# on.  See nfsv4_acl.c.
+#CPPFLAGS+=	-DNFSV4_CREATE_ACL_ASGIVEN
+#
 # NFSV4_XDACL: serve the xdacl attribute, which carries the ACEs that
 # the acl and the dacl leave out, under a number that nothing has
 # assigned (FATTR4_XDACL, vfs.nfsv4.xdacl_attr).  Not set, so that the

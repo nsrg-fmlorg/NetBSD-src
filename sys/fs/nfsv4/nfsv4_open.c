@@ -237,6 +237,14 @@ open_vnode(struct nfsv4_compound *c, const struct nfsv4_args_open *oa,
 		pathbuf_destroy(nd.ni_pathbuf);
 		return nfsv4_errno(error);
 	}
+	/* An ACL where the directory hands OWNER_RIGHTS@ down. */
+	st = nfsv4_acl_create_ok(c, nd.ni_dvp, false);
+	if (st != NFS4_OK) {
+		VOP_ABORTOP(nd.ni_dvp, &nd.ni_cnd);
+		vput(nd.ni_dvp);
+		pathbuf_destroy(nd.ni_pathbuf);
+		return st;
+	}
 
 	vattr_null(&va);
 	va.va_type = VREG;

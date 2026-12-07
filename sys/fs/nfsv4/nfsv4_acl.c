@@ -632,6 +632,102 @@ nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
 }
 
 /*
+ * Would an object made in dvp inherit an ACE that the acl and the dacl do
+ * not show, which is one of OWNER_RIGHTS@?  By RFC 8881 s6.2.1.4.1: a
+ * file takes those with FILE_INHERIT, a directory those with
+ * DIRECTORY_INHERIT and, to hand on, those with FILE_INHERIT unless
+ * NO_PROPAGATE stops them.  What the file system then makes of them
+ * (the aclinherit of ZFS) is not asked.  The ACL is read as the server.
+ */
+static bool
+acl_hands_down(struct vnode *dvp, bool isdir, bool locked)
+{
+	const struct acl_entry *ae;
+	struct acl *acl;
+	acl_flag_t flags;
+	bool found = false;
+	u_int i;
+	int error;
+
+	if (!nfsv4_acl_supported(dvp))
+		return false;
+	acl = acl_alloc(KM_SLEEP);
+	if (!locked)
+		vn_lock(dvp, LK_SHARED | LK_RETRY);
+	/* EINVAL where there is no such type, and then no such ACE. */
+	error = VOP_GETACL(dvp, ACL_TYPE_NFS4X, acl, lwp0.l_cred);
+	if (!locked)
+		VOP_UNLOCK(dvp);
+	for (i = 0; error == 0 && i < acl->acl_cnt; i++) {
+		ae = &acl->acl_entry[i];
+		flags = ae->ae_flags;
+		if (!acl_nfs4_is_extwho(ae))
+			continue;
+		if (isdir ? (flags & ACL_ENTRY_DIRECTORY_INHERIT) != 0 ||
+		    ((flags & ACL_ENTRY_FILE_INHERIT) != 0 &&
+		    (flags & ACL_ENTRY_NO_PROPAGATE_INHERIT) == 0) :
+		    (flags & ACL_ENTRY_FILE_INHERIT) != 0)
+			found = true;
+	}
+	acl_free(acl);
+	return found;
+}
+
+/*
+ * vfs.nfsv4.create_acl_asgiven, from the option NFSV4_CREATE_ACL_ASGIVEN
+ * (see the module's Makefile).
+ *
+ * RFC 8881 s6.4.3, cases 2 and 3: when a CREATE or OPEN gives an ACL,
+ * "inheritance SHOULD NOT take place" and the ACL is "set without
+ * modification"; and case 4 has the SETATTR after an EXCLUSIVE4 create
+ * succeed "even though WRITE_ACL is implicitly denied", which is the
+ * right both the mode and the ACL are set under (s6.2.1.3.1).  So whoever
+ * may create a file in a directory may give it any ACL, whatever the
+ * directory hands down.
+ *
+ * A directory hands OWNER_RIGHTS@ down
+ * (draft-ietf-nfsv4-acls-update-06 8.4.3) so that those who make files in
+ * it cannot change the ACLs of the files, and the RFC's way would let
+ * them out of that by choosing how to create.  So, off, which is
+ * deliberately not the RFC's SHOULD NOT:
+ *
+ * - a CREATE or OPEN that gives an ACL (acl, dacl or xdacl) in a
+ *   directory that hands OWNER_RIGHTS@ down to the object is refused with
+ *   NFS4ERR_ACCESS (RFC 8881 s15.1.6.1; not NFS4ERR_PERM, s15.1.6.2, the
+ *   caller being the one who would own the object) and nothing is made,
+ *   whoever asks.  NTFS does the same for a creator who passes a security
+ *   descriptor where OWNER RIGHTS is inherited;
+ * - the SETATTR after an EXCLUSIVE4 create is let past the file's ACL
+ *   for the mode only, which stands for the mode of a create that could
+ *   carry none; an ACL in it is checked as in any SETATTR.
+ *
+ * On, both are as the RFC has them: the ACL of the call is set by the
+ * server whatever was inherited, and that SETATTR may set the ACL too.
+ * An ACL given as the acl or the dacl still leaves the inherited
+ * OWNER_RIGHTS@ in place, as setting those always does; given as the
+ * xdacl it is the whole ACL.  Elsewhere nothing differs.
+ */
+#ifdef NFSV4_CREATE_ACL_ASGIVEN
+int nfsv4_create_acl_asgiven = 1;
+#else
+int nfsv4_create_acl_asgiven = 0;
+#endif
+
+/*
+ * Before anything is made in dvp, which the caller may have locked:
+ * may the CREATE or OPEN whose attributes nfsv4_attr_parse() has read
+ * give an ACL here?
+ */
+uint32_t
+nfsv4_acl_create_ok(struct nfsv4_compound *c, struct vnode *dvp, bool isdir)
+{
+
+	if (c->c_setacl == NULL || nfsv4_create_acl_asgiven != 0)
+		return NFS4_OK;
+	return acl_hands_down(dvp, isdir, true) ? NFS4ERR_ACCESS : NFS4_OK;
+}
+
+/*
  * Set the ACL that nfsv4_attr_parse() found, if it found one.  After the
  * mode, s6.4.1.3.  The file system derives the mode from it, s6.4.1.2,
  * and decides who may do this, by aclcred: the caller's, but for the
@@ -684,9 +780,19 @@ nfsv4_acl_create(struct nfsv4_compound *c, struct vnode *dvp,
     struct vnode *vp, bool noattr, bool excl, kauth_cred_t cred)
 {
 	bool given = c->c_setacl != NULL;
+	kauth_cred_t aclcred = cred;
 	uint32_t st;
 
-	st = nfsv4_acl_set(c, vp, cred, cred);
+	/*
+	 * With vfs.nfsv4.create_acl_asgiven, s6.4.3, cases 2 and 3: the
+	 * ACL of the call is set whatever the file system inherited, which
+	 * has taken the right to from the creator where it has
+	 * OWNER_RIGHTS@.  Without, nfsv4_acl_create_ok() has refused that.
+	 */
+	if (given && nfsv4_create_acl_asgiven != 0 &&
+	    acl_hands_down(dvp, vp->v_type == VDIR, false))
+		aclcred = lwp0.l_cred;
+	st = nfsv4_acl_set(c, vp, cred, aclcred);
 	if (st != NFS4_OK)
 		return st;
 	if (noattr)

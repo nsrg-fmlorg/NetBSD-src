@@ -1103,6 +1103,10 @@ nfsv4_sysctl_init(void)
 	    NULL, 0, &nfsv4_create_mode_mask, 0,
 	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
 	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
+	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "create_acl_asgiven", SYSCTL_DESCR("Set the ACL of a create where OWNER_RIGHTS@ is inherited, as RFC 8881 has it"),
+	    NULL, 0, &nfsv4_create_acl_asgiven, 0,
+	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
+	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
 	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "xdacl", SYSCTL_DESCR("Serve the xdacl attribute, which is of no RFC"),
 	    NULL, 0, &nfsv4_xdacl, 0,
 	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);

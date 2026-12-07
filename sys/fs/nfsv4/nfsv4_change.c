@@ -149,6 +149,14 @@ nfsv4_op_create(struct nfsv4_compound *c, union nfsv4_args *a)
 		pathbuf_destroy(nd.ni_pathbuf);
 		return NFS4ERR_EXIST;
 	}
+	/* An ACL where the directory hands OWNER_RIGHTS@ down. */
+	st = nfsv4_acl_create_ok(c, nd.ni_dvp, vt == VDIR);
+	if (st != NFS4_OK) {
+		VOP_ABORTOP(nd.ni_dvp, &nd.ni_cnd);
+		vput(nd.ni_dvp);
+		pathbuf_destroy(nd.ni_pathbuf);
+		return st;
+	}
 
 	vattr_null(&va);
 	va.va_type = vt;
@@ -600,14 +608,17 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 	 * s6.4.3, case 4: the SETATTR after an EXCLUSIVE4 create SHOULD
 	 * succeed whatever permissions the file was made with, "even though
 	 * WRITE_ACL is implicitly denied" to the owner.  That is the right
-	 * the mode and the ACL are set under (s6.2.1.3.1), so for the owner,
-	 * once, those two are set without the file's ACL being asked: by
-	 * VA_NOACLCHECK, and by the server's own credentials, VOP_SETACL
-	 * having no flag.  Only where the file system inherited
-	 * (vfs.nfsv4.excl_inherit) can the owner be without the right.
+	 * the mode and the ACL are set under (s6.2.1.3.1).  For the owner,
+	 * once, the mode is set without the file's ACL being asked, by
+	 * VA_NOACLCHECK: it is the mode that the create could not carry.
+	 * The ACL deliberately is not, unless vfs.nfsv4.create_acl_asgiven
+	 * (see nfsv4_acl.c) says to follow the RFC; then it is set by the
+	 * server's own credentials, VOP_SETACL having no flag.  Only where
+	 * the file system inherited (vfs.nfsv4.excl_inherit) can the owner
+	 * be without the right.
 	 */
-	if (st == NFS4_OK && ((set & (1ULL << FATTR4_MODE | 1ULL << FATTR4_ACL |
-	    1ULL << FATTR4_DACL)) != 0 || masked)) {
+	if (st == NFS4_OK && ((set & (1ULL << FATTR4_MODE)) != 0 || masked ||
+	    (nfsv4_create_acl_asgiven != 0 && c->c_setacl != NULL))) {
 		vn_lock(vp, LK_SHARED | LK_RETRY);
 		error = VOP_GETATTR(vp, &ova, cf->cf_cred);
 		VOP_UNLOCK(vp);
@@ -615,7 +626,8 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 		    ova.va_uid == kauth_cred_geteuid(cf->cf_cred) &&
 		    nfsv4_excl_setattr(c, vp, ova.va_uid)) {
 			va.va_vaflags |= VA_NOACLCHECK;
-			aclcred = lwp0.l_cred;
+			if (nfsv4_create_acl_asgiven != 0)
+				aclcred = lwp0.l_cred;
 		}
 	}
 	if (st == NFS4_OK) {
