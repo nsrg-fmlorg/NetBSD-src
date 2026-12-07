@@ -149,14 +149,6 @@ nfsv4_op_create(struct nfsv4_compound *c, union nfsv4_args *a)
 		pathbuf_destroy(nd.ni_pathbuf);
 		return NFS4ERR_EXIST;
 	}
-	/* An ACL where the directory hands OWNER_RIGHTS@ down. */
-	st = nfsv4_acl_create_ok(c, nd.ni_dvp, vt == VDIR);
-	if (st != NFS4_OK) {
-		VOP_ABORTOP(nd.ni_dvp, &nd.ni_cnd);
-		vput(nd.ni_dvp);
-		pathbuf_destroy(nd.ni_pathbuf);
-		return st;
-	}
 
 	vattr_null(&va);
 	va.va_type = vt;
@@ -202,6 +194,16 @@ nfsv4_op_create(struct nfsv4_compound *c, union nfsv4_args *a)
 	default:
 		VOP_ABORTOP(nd.ni_dvp, &nd.ni_cnd);
 		break;
+	}
+	/* An ACL that the creator could not set; s18.4.3. */
+	if (error == 0) {
+		st = nfsv4_acl_create_ok(c, nd.ni_dvp, vp, &nd.ni_cnd,
+		    cf->cf_cred);
+		if (st != NFS4_OK) {
+			vput(nd.ni_dvp);
+			pathbuf_destroy(nd.ni_pathbuf);
+			return st;
+		}
 	}
 	if (error == 0)
 		error = nfsv4_dir_change(nd.ni_dvp, cf->cf_cred, &ci.ci_after);

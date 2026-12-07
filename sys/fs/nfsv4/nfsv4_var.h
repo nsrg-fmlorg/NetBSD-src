@@ -307,7 +307,8 @@ uint32_t nfsv4_dacl_parse(XDR *, uint32_t, struct acl **, uint32_t *, bool);
 bool	nfsv4_dacl_supported(struct vnode *);
 bool	nfsv4_xdacl_supported(struct vnode *);
 uint32_t nfsv4_xdacl_w2(void);
-uint32_t nfsv4_acl_create_ok(struct nfsv4_compound *, struct vnode *, bool);
+uint32_t nfsv4_acl_create_ok(struct nfsv4_compound *, struct vnode *,
+	    struct vnode *, struct componentname *, kauth_cred_t);
 uint32_t nfsv4_dacl_flags(struct vnode *);
 uint32_t nfsv4_acl_set(struct nfsv4_compound *, struct vnode *, kauth_cred_t,
 	    kauth_cred_t);

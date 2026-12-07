@@ -691,13 +691,15 @@ acl_hands_down(struct vnode *dvp, bool isdir, bool locked)
  * them out of that by choosing how to create.  So, off, which is
  * deliberately not the RFC's SHOULD NOT:
  *
- * - a CREATE or OPEN that gives an ACL (acl, dacl or xdacl) in a
- *   directory that hands OWNER_RIGHTS@ down to the object is refused and
- *   nothing is made, whoever asks.  The error is NFS4ERR_PERM, which RFC
+ * - a CREATE or OPEN that gives an ACL (acl, dacl or xdacl) is refused,
+ *   and what it made removed, when the creator may not set an ACL on what
+ *   was made: with OWNER_RIGHTS@ inherited, unless an ACE gives it
+ *   WRITE_ACL or it is root.  The error is NFS4ERR_PERM, which RFC
  *   8881 s18.4.3 gives for an ACL in createattrs "that the principal ...
  *   does not have permissions to create files for", and s18.16.3 for
- *   OPEN.  NTFS refuses likewise a creator who passes a security
- *   descriptor where OWNER RIGHTS is inherited;
+ *   OPEN.  Windows refuses likewise a creator who passes a security
+ *   descriptor where OWNER RIGHTS is inherited and nothing else gives it
+ *   WRITE_DAC;
  * - the SETATTR after an EXCLUSIVE4 create is let past the file's ACL
  *   for the mode only, which stands for the mode of a create that could
  *   carry none; an ACL in it is checked as in any SETATTR.
@@ -715,17 +717,35 @@ int nfsv4_create_acl_asgiven = 0;
 #endif
 
 /*
- * Before anything is made in dvp, which the caller may have locked:
- * may the CREATE or OPEN whose attributes nfsv4_attr_parse() has read
- * give an ACL here?
+ * vp has just been made in dvp, which is locked, by the name in cnp; vp
+ * is referenced and unlocked, and holds what it inherited.  If the CREATE
+ * or OPEN gives an ACL and the creator may not set one on vp (no
+ * WRITE_ACL: where OWNER_RIGHTS@ is inherited the owner holds none unless
+ * an ACE names it), remove vp again, which releases it, and refuse.  Root,
+ * and whoever an ACE gives WRITE_ACL, could set the ACL just after the
+ * create anyway, and pass.
  */
 uint32_t
-nfsv4_acl_create_ok(struct nfsv4_compound *c, struct vnode *dvp, bool isdir)
+nfsv4_acl_create_ok(struct nfsv4_compound *c, struct vnode *dvp,
+    struct vnode *vp, struct componentname *cnp, kauth_cred_t cred)
 {
+	int error;
 
 	if (c->c_setacl == NULL || nfsv4_create_acl_asgiven != 0)
 		return NFS4_OK;
-	return acl_hands_down(dvp, isdir, true) ? NFS4ERR_PERM : NFS4_OK;
+	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
+	if (VOP_ACCESS(vp, VWRITE_ACL, cred) == 0) {
+		VOP_UNLOCK(vp);
+		return NFS4_OK;
+	}
+	if (vp->v_type == VDIR)
+		error = VOP_RMDIR(dvp, vp, cnp);
+	else
+		error = VOP_REMOVE(dvp, vp, cnp);
+	if (error != 0)
+		printf("nfsv4: cannot remove what a refused create made: %d\n",
+		    error);
+	return NFS4ERR_PERM;
 }
 
 /*
@@ -788,7 +808,8 @@ nfsv4_acl_create(struct nfsv4_compound *c, struct vnode *dvp,
 	 * With vfs.nfsv4.create_acl_asgiven, s6.4.3, cases 2 and 3: the
 	 * ACL of the call is set whatever the file system inherited, which
 	 * has taken the right to from the creator where it has
-	 * OWNER_RIGHTS@.  Without, nfsv4_acl_create_ok() has refused that.
+	 * OWNER_RIGHTS@.  Without, nfsv4_acl_create_ok() has refused a creator
+	 * who could not.
 	 */
 	if (given && nfsv4_create_acl_asgiven != 0 &&
 	    acl_hands_down(dvp, vp->v_type == VDIR, false))
