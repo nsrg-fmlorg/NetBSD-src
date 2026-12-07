@@ -71,6 +71,8 @@ def session(tag, uid, gid, gids):
     return c.new_client_session(b'xdacl-' + tag + stamp)
 root = session(b'root', 0, 0, [])
 m1 = session(b'm1', 2001, 100, [3000, 3001])
+# m2: a member that an ACE of the area gives WRITE_ACL in so many words.
+m2 = session(b'm2', 2002, 100, [3000])
 ZERO = stateid4(0, b'\0' * 12)
 
 ALLOW, DENY = ACE4_ACCESS_ALLOWED_ACE_TYPE, ACE4_ACCESS_DENIED_ACE_TYPE
@@ -330,7 +332,8 @@ def created(d, a, b, given):
     vfs.nfsv4.create_acl_asgiven."""
     area, plain = d + [b'area'], d + [b'plain']
     N = [OWN, A]
-    for who, s in (('a member', m1), ('root', root)):
+    for who, s in (('a member', m1), ('a member with WRITE_ACL', m2),
+                   ('root', root)):
         for where, dd, inh in (('OWNER_RIGHTS@ inherited', area, True),
                                ('none inherited', plain, False)):
             for mn, attr in MOUTHS + [('xdacl', XDACL)]:
@@ -351,7 +354,9 @@ def created(d, a, b, given):
                         want = NFS4ERR_ATTRNOTSUPP
                     elif 'EXCL' in kind and attr != FATTR4_ACL:
                         want = NFS4ERR_INVAL  # s18.16.3, suppattr_exclcreat
-                    elif inh and not given:
+                    elif inh and not given and s is m1:
+                        # Refused: the member holds no WRITE_ACL on what
+                        # it made; root and the member an ACE gives it pass.
                         want = NFS4ERR_PERM  # RFC 8881 s18.4.3, s18.16.3
                     else:
                         want = NFS4_OK
@@ -433,8 +438,9 @@ def mkdirs(d):
             FD | ACE4_IDENTIFIER_GROUP)
     full = ace(b'OWNER@', 0x1f01ff)
     Ei = ace(b'OWNER_RIGHTS@', ACE4_READ_ACL, FD)
-    store(fh_of(d + [b'area']), [Ei, G, full])
-    store(fh_of(d + [b'plain']), [G, full])
+    W2 = ace(b'2002', ACE4_WRITE_ACL, FD)
+    store(fh_of(d + [b'area']), [Ei, W2, G, full])
+    store(fh_of(d + [b'plain']), [W2, G, full])
 
 rc, out = srv('uname -v | cut -c1-60; sysctl vfs.nfsv4.xdacl vfs.nfsv4.xdacl_attr '
               'vfs.generic.acl_nfs4_extwho vfs.nfsv4.create_acl_asgiven '

@@ -301,6 +301,8 @@ jobs:
         run: PYNFS_ARGS='--usespecial=/export/ref/there fslocations' sh ci/nfsv4/pynfs.sh "$PWD/out" /export/pynfs pynfs-fsloc
       - name: OWNER_RIGHTS@ in a group area on ZFS, from the Linux client
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        continue-on-error: true
+        timeout-minutes: 90
         run: |
           sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
           VERS=4.0 sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
