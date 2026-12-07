@@ -41,7 +41,10 @@ def name(st):
     return nfsstat4.get(st, st) if isinstance(st, int) else st
 def t(what, got, want):
     global fails
-    want = want if isinstance(want, list) else [want]
+    # A list of statuses is any of them; a list of ACEs is the one value.
+    if not isinstance(want, list) or (want and isinstance(want[0], tuple)) or \
+       (not want and isinstance(got, list)):
+        want = [want]
     ok = got in want
     print('%s %s: got %s, want %s' % ('ok    ' if ok else 'FAILED', what,
           name(got), [name(w) for w in want]))
