@@ -62,6 +62,9 @@ if [ -f "$D/modules/zfs.kmod" ] && command -v zpool >/dev/null; then
 	zpool create -f tank /var/tmp/tank.img
 	zfs create -o aclmode=passthrough -o aclinherit=passthrough tank/x
 	chmod 1777 /tank/x
+	# The defaults: aclmode=discard, aclinherit=restricted.
+	zfs create tank/d
+	chmod 1777 /tank/d
 	zfs list
 fi
 mount | grep /export/
@@ -76,6 +79,7 @@ cat >/etc/exports <<EOF
 /export/ffds -maproot=root -noresvport
 /export/quota -maproot=root -noresvport
 /tank/x -maproot=root -noresvport
+/tank/d -maproot=root -noresvport
 EOF
 grep -q '^rpcbind=YES' /etc/rc.conf || echo rpcbind=YES >>/etc/rc.conf
 /etc/rc.d/rpcbind onestart || :

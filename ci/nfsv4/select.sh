@@ -36,6 +36,8 @@ for f in $(git diff --name-only "$base" "$head"); do
 	sys/ufs/ufs/ufs_lookup.c|sys/ufs/ufs/ufs_rename.c|sys/ufs/ufs/ufs_vnops.c)
 					add errata41 dacl;;
 	ci/nfsv4/aclcreate.py)		add aclcreate;;
+	ci/nfsv4/ownerrights-*.sh|ci/nfsv4/excl4[01].py|ci/nfsv4/acl-user.sh|ci/nfsv4/zfs-sha)
+					add ownerrights;;
 	ci/nfsv4/owner.py)		add owner;;
 	ci/nfsv4/retention.py)		add retention;;
 	ci/nfsv4/dacl.py)		add dacl;;

@@ -3,10 +3,10 @@
 # ZFS, from the Linux client of the runner.  The ACL is set from here with
 # nfs4_setfacl, so the who string goes through the server both ways.  For
 # each action as a member: rc, the ACL, the content, and whether the other
-# member can still read and write.  ownerrights-linux.sh OUT
+# member can still read and write.  ownerrights-linux.sh OUT [TAG]
 OUT=$1
 VERS=${VERS:-4.1}
-LOG=$OUT/ownerrights-linux-$VERS.txt
+LOG=$OUT/ownerrights-linux-$VERS${2:+-$2}.txt
 sudo apt-get install -y -q nfs-common nfs4-acl-tools attr rsync vim-tiny >/dev/null 2>&1
 sudo modprobe nfs || {
 	sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" >/dev/null 2>&1

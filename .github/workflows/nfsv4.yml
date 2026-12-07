@@ -112,6 +112,10 @@ jobs:
             ci/nfsv4
             ci/oncrpc/swap.sh
             external/bsd/iscsi/dist
+            bin/setfacl
+            bin/getfacl
+            lib/libc/posix1e
+            sys/sys
       - run: sh ci/nfsv4/apt-mirror.sh
       - uses: actions/download-artifact@v4
         with:
@@ -138,6 +142,10 @@ jobs:
           ssh netbsd 'mkdir -p /var/tmp/nfsv4'
           scp ci/nfsv4/zfs-user.sh netbsd:/var/tmp/nfsv4/
           ssh -o ServerAliveInterval=30 netbsd "sh /var/tmp/nfsv4/zfs-user.sh $(cat ci/nfsv4/zfs-sha)"
+          tar -cf - bin/setfacl bin/getfacl lib/libc/posix1e sys/sys/acl.h |
+              ssh netbsd 'mkdir -p /var/tmp/aclsrc && tar -C /var/tmp/aclsrc -xf -'
+          scp ci/nfsv4/acl-user.sh netbsd:/var/tmp/nfsv4/
+          ssh netbsd 'sh /var/tmp/nfsv4/acl-user.sh /var/tmp/aclsrc'
       - run: sh ci/oncrpc/swap.sh out/netbsd NFSV4T ssh netbsd
       - name: ctime on the kernel under test
         if: (github.event_name == 'workflow_dispatch' && inputs.only == '')
@@ -293,7 +301,37 @@ jobs:
         run: PYNFS_ARGS='--usespecial=/export/ref/there fslocations' sh ci/nfsv4/pynfs.sh "$PWD/out" /export/pynfs pynfs-fsloc
       - name: OWNER_RIGHTS@ in a group area on ZFS, from the Linux client
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
-        run: sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
+        run: |
+          sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
+          VERS=4.0 sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
+      - name: OWNER_RIGHTS@ on the server itself, and what ZFS logs
+        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          scp ci/nfsv4/ownerrights-local.sh netbsd:/var/tmp/nfsv4/
+          ssh netbsd 'sh /var/tmp/nfsv4/ownerrights-local.sh' 2>&1 | tee out/ownerrights-local.txt || true
+      - name: The SETATTR after an exclusive create, RFC 8881 s6.4.3
+        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          cp ci/nfsv4/excl40.py "$HOME/pynfs/nfs4.0/"
+          cp ci/nfsv4/excl41.py "$HOME/pynfs/nfs4.1/"
+          # excl A B C: the two scripts on tank/x, the first on tank/d,
+          # whose aclmode is discard.
+          excl() {
+            echo "=== vfs.nfsv4.excl_inherit=$EXCL_INHERITS"
+            ssh netbsd "sysctl -w vfs.nfsv4.excl_inherit=$EXCL_INHERITS"
+            (cd "$HOME/pynfs/nfs4.0" && timeout 120 python3 ./excl40.py /tank/x/or /tank/x/stock)
+            (cd "$HOME/pynfs/nfs4.1" && timeout 120 python3 ./excl41.py /tank/x/or)
+            echo "=== the same on tank/d, aclmode=discard"
+            (cd "$HOME/pynfs/nfs4.0" && timeout 120 python3 ./excl40.py /tank/d/or /tank/d/stock)
+          }
+          { EXCL_INHERITS=0 excl; EXCL_INHERITS=1 excl; } 2>&1 | tee out/ownerrights-excl.txt || true
+          # The tools again over 4.0, with the file system's inheritance.
+          VERS=4.0 sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" inherit || true
+          ssh netbsd 'sysctl -w vfs.nfsv4.excl_inherit=0'
       - name: A FreeBSD VM, as the second client
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
         continue-on-error: true
