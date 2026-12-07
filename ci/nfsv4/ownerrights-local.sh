@@ -22,23 +22,25 @@ echo "--- the area the Linux client made, as the tree's getfacl shows it"
 getfacl -q /tank/x/or | sed 's/^/    /'
 echo "--- areas made here"
 area /tank/d/or "$ORI,$GRP"
+# One for rsync -a, which makes it like its source, a directory of root's.
+area /tank/d/many "$ORI,$GRP"
 area /tank/d/stock "$GRP"
 area /tank/x/lor "$ORI,$GRP"
 su -m m1 -c "sh -c 'echo a > /tank/x/lor/f'"
 getfacl -q /tank/x/lor/f | sed 's/^/    /'
 su -m m1 -c "chmod 600 /tank/x/lor/f"; echo "  chmod by the owner rc=$?"
 su -m m1 -c "setfacl -m u:out:r::allow /tank/x/lor/f"; echo "  setfacl by the owner rc=$?"
-echo "--- $N files by m1 in tank/d/or, then root's rsync -a over them"
+echo "--- $N files by m1 in tank/d/many, then root's rsync -a over them"
 rm -rf /var/tmp/many; mkdir /var/tmp/many
 (cd /var/tmp/many && jot $N | xargs touch)
-su -m m1 -c "cp -R /var/tmp/many/ /tank/d/or/"
+(cd /var/tmp/many && su -m m1 -c "cp -R . /tank/d/many/")
 (cd /var/tmp/many && jot $N | xargs chmod 600)
-echo "  files: $(ls /tank/d/or | wc -l)"
-getfacl -q /tank/d/or/1 | sed 's/^/    /'
+echo "  files: $(ls /tank/d/many | wc -l)"
+getfacl -q /tank/d/many/1 | sed 's/^/    /'
 echo "  lines before: $(lines)"
-rsync -a /var/tmp/many/ /tank/d/or/; echo "  rsync rc=$?"
-getfacl -q /tank/d/or/1 | sed 's/^/    /'
-(cd /tank/d/or && jot $N | xargs getfacl -q) >/var/tmp/note-acls.txt
+rsync -a /var/tmp/many/ /tank/d/many/; echo "  rsync rc=$?"
+getfacl -q /tank/d/many/1 | sed 's/^/    /'
+(cd /tank/d/many && jot $N | xargs getfacl -q) >/var/tmp/note-acls.txt
 echo "  files left with the group's entry: $(grep -c 'group:proj' /var/tmp/note-acls.txt)"
 echo "  files with owner_rights@: $(grep -c 'owner_rights@' /var/tmp/note-acls.txt)"
 echo "  lines after: $(lines)"
@@ -51,4 +53,4 @@ chmod 640 /tank/d/stock/f; getfacl -q /tank/d/stock/f | sed 's/^/    /'
 echo "  lines: $(lines)"
 dmesg | grep 'as aclmode=discard has it' | sed 's/^/    /'
 rm -rf /var/tmp/many /var/tmp/note-acls.txt
-find /tank/d/or -type f -name '[0-9]*' -exec rm -f {} +
+rm -rf /tank/d/many
