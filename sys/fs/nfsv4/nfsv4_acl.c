@@ -536,10 +536,12 @@ nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
 /*
  * Set the ACL that nfsv4_attr_parse() found, if it found one.  After the
  * mode, s6.4.1.3.  The file system derives the mode from it, s6.4.1.2,
- * and decides who may do this.
+ * and decides who may do this, by aclcred: the caller's, but for the
+ * SETATTR after an EXCLUSIVE4 create (see nfsv4_op_setattr()).
  */
 uint32_t
-nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred)
+nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred,
+    kauth_cred_t aclcred)
 {
 	uint32_t st0;
 
@@ -553,7 +555,7 @@ nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred)
 		return NFS4_OK;
 	c->c_setacl = NULL;
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	error = VOP_SETACL(vp, ACL_TYPE_NFS4, acl, cred);
+	error = VOP_SETACL(vp, ACL_TYPE_NFS4, acl, aclcred);
 	VOP_UNLOCK(vp);
 	acl_free(acl);
 	if (error == 0)
@@ -577,7 +579,7 @@ nfsv4_acl_create(struct nfsv4_compound *c, struct vnode *dvp,
 	bool given = c->c_setacl != NULL;
 	uint32_t st;
 
-	st = nfsv4_acl_set(c, vp, cred);
+	st = nfsv4_acl_set(c, vp, cred, cred);
 	if (st != NFS4_OK)
 		return st;
 	if (noattr)

@@ -477,6 +477,65 @@ nfsv4_file_find(struct vnode *vp)
 }
 
 /*
+ * An OPEN with EXCLUSIVE4 has just made vp, with no attributes, as it
+ * carries none: RFC 8881 s18.16.3 has the client send them in a SETATTR,
+ * and s6.4.3, case 4, has the server let that SETATTR succeed whatever
+ * permissions the file was made with.  The open remembers it for
+ * nfsv4_excl_setattr().  An OPEN that found the file there with its
+ * verifier does not come here: it could be sent again for another turn.
+ */
+void
+nfsv4_excl_created(const struct nfsv4_owner_s *sw, struct vnode *vp, uid_t uid)
+{
+	struct nfsv4_file *f;
+	struct nfsv4_state *st;
+
+	mutex_enter(&nfsv4_state_lock);
+	f = nfsv4_file_find(vp);
+	if (f != NULL) {
+		LIST_FOREACH(st, &f->f_states, st_flist) {
+			if (st->st_type == NFSV4_ST_OPEN &&
+			    st->st_owner == sw) {
+				st->st_exclnew = true;
+				st->st_excluid = uid;
+			}
+		}
+	}
+	mutex_exit(&nfsv4_state_lock);
+}
+
+/*
+ * Is this the SETATTR that nfsv4_excl_created() was told to expect?  Yes
+ * once: for the first one by the user of that OPEN, while the open is
+ * held.  A SETATTR does not name the OPEN, its stateid being for a change
+ * of size alone, so the file and the user have to do, with the client
+ * where a session says which it is.
+ */
+bool
+nfsv4_excl_setattr(const struct nfsv4_compound *c, struct vnode *vp, uid_t uid)
+{
+	struct nfsv4_file *f;
+	struct nfsv4_state *st;
+	bool found = false;
+
+	mutex_enter(&nfsv4_state_lock);
+	f = nfsv4_file_find(vp);
+	if (f != NULL) {
+		LIST_FOREACH(st, &f->f_states, st_flist) {
+			if (st->st_type != NFSV4_ST_OPEN || !st->st_exclnew ||
+			    st->st_excluid != uid || (c->c_client != NULL &&
+			    st->st_owner->sw_client != c->c_client))
+				continue;
+			st->st_exclnew = false;
+			found = true;
+			break;
+		}
+	}
+	mutex_exit(&nfsv4_state_lock);
+	return found;
+}
+
+/*
  * A new state for sw on vp, from what the caller allocated, taking from
  * *stp and, if vp has no file yet, *fp.  vp gets a reference for the
  * file then.

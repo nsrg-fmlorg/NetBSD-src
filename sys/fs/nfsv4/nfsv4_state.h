@@ -266,6 +266,8 @@ struct nfsv4_state {
 	bool		st_free;	/* reaping ends it */
 	bool		st_closed;	/* kept for a resent CLOSE */
 	bool		st_revoked;	/* RFC 8881 s8.2.4: until FREE_STATEID */
+	bool		st_exclnew;	/* open: see nfsv4_excl_setattr() */
+	uid_t		st_excluid;
 	/* delegation */
 	TAILQ_ENTRY(nfsv4_state) st_cbq;	/* to be called back */
 	LIST_ENTRY(nfsv4_state) st_rlist;	/* recalled */
@@ -455,6 +457,8 @@ void	nfsv4_layout_recall_all(void);
 void	nfsv4_layout_recall_vp(struct vnode *, bool);
 void	nfsv4_layout_recall_name(const struct nfsv4_cfh *, const char *);
 struct vnode *nfsv4_file_vp_byfh(const struct nfsv4_fh *);
+void	nfsv4_excl_created(const struct nfsv4_owner_s *, struct vnode *, uid_t);
+bool	nfsv4_excl_setattr(const struct nfsv4_compound *, struct vnode *, uid_t);
 uint32_t nfsv4_seq_stateid(const struct nfsv4_compound *,
 	    const struct nfsv4_stateid *, uint32_t, uint32_t,
 	    struct nfsv4_state **, enum nfsv4_seq *);

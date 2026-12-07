@@ -715,6 +715,8 @@ open_do(struct nfsv4_compound *c, const struct nfsv4_args_open *oa,
 	    oa->want == OPEN4_SHARE_ACCESS_WANT_CANCEL ? NULL : ds, &od);
 	if (st != NFS4_OK)
 		goto bad;
+	if (created && oa->createmode == EXCLUSIVE4)
+		nfsv4_excl_created(sw, vp, kauth_cred_geteuid(cf->cf_cred));
 
 	if (trunc) {
 		vattr_null(&va);

@@ -556,6 +556,8 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 	struct nfsv4_cfh *cf = &c->c_cur;
 	struct vnode *vp = cf->cf_vp;
 	struct vattr va;
+	struct vattr ova;
+	kauth_cred_t aclcred = cf->cf_cred;
 	uint64_t set = 0;
 	uint32_t st, w2;
 	bool masked = false;
@@ -594,6 +596,28 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 	/* s6.4.1.3: mode_set_masked, as mode, before the ACL. */
 	if (st == NFS4_OK)
 		masked = nfsv4_attr_mode_masked(c, vp, &va);
+	/*
+	 * s6.4.3, case 4: the SETATTR after an EXCLUSIVE4 create SHOULD
+	 * succeed whatever permissions the file was made with, "even though
+	 * WRITE_ACL is implicitly denied" to the owner.  That is the right
+	 * the mode and the ACL are set under (s6.2.1.3.1), so for the owner,
+	 * once, those two are set without the file's ACL being asked: by
+	 * VA_NOACLCHECK, and by the server's own credentials, VOP_SETACL
+	 * having no flag.  Only where the file system inherited
+	 * (vfs.nfsv4.excl_inherit) can the owner be without the right.
+	 */
+	if (st == NFS4_OK && ((set & (1ULL << FATTR4_MODE | 1ULL << FATTR4_ACL |
+	    1ULL << FATTR4_DACL)) != 0 || masked)) {
+		vn_lock(vp, LK_SHARED | LK_RETRY);
+		error = VOP_GETATTR(vp, &ova, cf->cf_cred);
+		VOP_UNLOCK(vp);
+		if (error == 0 &&
+		    ova.va_uid == kauth_cred_geteuid(cf->cf_cred) &&
+		    nfsv4_excl_setattr(c, vp, ova.va_uid)) {
+			va.va_vaflags |= VA_NOACLCHECK;
+			aclcred = lwp0.l_cred;
+		}
+	}
 	if (st == NFS4_OK) {
 		if ((set & ~(1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL)) != 0 ||
 		    masked) {
@@ -605,7 +629,7 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 		if (st != NFS4_OK)
 			set = 0;
 		else {
-			st = nfsv4_acl_set(c, vp, cf->cf_cred);
+			st = nfsv4_acl_set(c, vp, cf->cf_cred, aclcred);
 			if (st != NFS4_OK)
 				set &= ~(1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL);
 			/* After: nfsv4_xstore_apply() starts xs_did2 afresh. */
