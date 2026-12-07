@@ -323,6 +323,7 @@ defparam			SB_MAX
 defflag	opt_quota.h		QUOTA QUOTA2		# XXX files.ufs?
 defflag				VNODE_LOCKDEBUG
 defflag				MAGICLINKS
+defflag				ACL_NFS4_EXTWHO
 
 # buffer cache size options
 #

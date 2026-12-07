@@ -191,6 +191,14 @@ typedef void *acl_t;
 #define	ACL_TYPE_ACCESS		0x00000002
 #define	ACL_TYPE_DEFAULT	0x00000003
 #define	ACL_TYPE_NFS4		0x00000004
+/*
+ * An NFSv4 ACL with every entry in it.  ACL_TYPE_NFS4 is for those who
+ * know the special identifiers of RFC 8881 6.2.1.5 and no others: it
+ * leaves the entries of any other out, and setting through it leaves
+ * them where they were.  See acl_nfs4_extwho in subr_acl_nfs4.c.  The
+ * name and the value are tentative.
+ */
+#define	ACL_TYPE_NFS4X		0x00000005
 
 /*
  * Possible bits in ae_perm field for POSIX.1e ACLs.  Note
@@ -324,6 +332,13 @@ int			acl_copy_acl_into_oldacl(const struct acl *source,
  */
 int			acl_posix1e_check(struct acl *acl);
 int 			acl_nfs4_check(const struct acl *aclp, int is_directory);
+
+extern int		acl_nfs4_extwho;
+bool			acl_nfs4_is_extwho(const struct acl_entry *entry);
+bool			acl_nfs4_has_extwho(const struct acl *aclp);
+void			acl_nfs4_strip_extwho(struct acl *aclp);
+int			acl_nfs4_keep_extwho(const struct acl *oldaclp,
+			    struct acl *aclp);
 
 /* for compat32 */
 #include <sys/namei.h>
