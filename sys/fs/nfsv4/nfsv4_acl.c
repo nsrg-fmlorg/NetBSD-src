@@ -29,9 +29,11 @@
 /*
  * The acl attribute, RFC 7530 s6.2.1, and struct acl.  ALLOW and DENY are
  * what the file systems here keep; aclsupport says so.  An ACE that cannot
- * be stored is NFS4ERR_ATTRNOTSUPP, s6.2.1.2, and that includes the special
- * identifiers other than OWNER@, GROUP@ and EVERYONE@: this server has no
- * way of telling them apart when it checks access.
+ * be stored is NFS4ERR_ATTRNOTSUPP, s6.2.1.2.  A who that cannot be turned
+ * into something local is NFS4ERR_BADOWNER, s5.9 and s13.1.11.2, and that
+ * includes the special identifiers other than the ones in acl_special[]:
+ * draft-ietf-nfsv4-acls-update-06 8.4.3.2 counts on that error for the
+ * ones a server does not know.
  */
 
 #include <sys/cdefs.h>
@@ -250,8 +252,9 @@ acl_parse_who(XDR *x, struct acl_entry *ae, bool group, uint32_t flavor)
 			return NFS4_OK;
 		}
 	}
+	/* A special identifier that is none of the above, s5.9. */
 	if (buf[len - 1] == '@')
-		return NFS4ERR_ATTRNOTSUPP;
+		return NFS4ERR_BADOWNER;
 
 	st = nfsv4_attr_strid(group, buf, len, flavor, &id);
 	if (st != NFS4_OK)
