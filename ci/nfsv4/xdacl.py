@@ -349,7 +349,7 @@ def created(d, a, b, given):
                     elif 'EXCL' in kind and attr != FATTR4_ACL:
                         want = NFS4ERR_INVAL  # s18.16.3, suppattr_exclcreat
                     elif inh and not given:
-                        want = NFS4ERR_ACCESS
+                        want = NFS4ERR_PERM  # RFC 8881 s18.4.3, s18.16.3
                     else:
                         want = NFS4_OK
                     t(w, r.status, want)

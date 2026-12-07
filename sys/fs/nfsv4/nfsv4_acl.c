@@ -692,10 +692,11 @@ acl_hands_down(struct vnode *dvp, bool isdir, bool locked)
  * deliberately not the RFC's SHOULD NOT:
  *
  * - a CREATE or OPEN that gives an ACL (acl, dacl or xdacl) in a
- *   directory that hands OWNER_RIGHTS@ down to the object is refused with
- *   NFS4ERR_ACCESS (RFC 8881 s15.1.6.1; not NFS4ERR_PERM, s15.1.6.2, the
- *   caller being the one who would own the object) and nothing is made,
- *   whoever asks.  NTFS does the same for a creator who passes a security
+ *   directory that hands OWNER_RIGHTS@ down to the object is refused and
+ *   nothing is made, whoever asks.  The error is NFS4ERR_PERM, which RFC
+ *   8881 s18.4.3 gives for an ACL in createattrs "that the principal ...
+ *   does not have permissions to create files for", and s18.16.3 for
+ *   OPEN.  NTFS refuses likewise a creator who passes a security
  *   descriptor where OWNER RIGHTS is inherited;
  * - the SETATTR after an EXCLUSIVE4 create is let past the file's ACL
  *   for the mode only, which stands for the mode of a create that could
@@ -724,7 +725,7 @@ nfsv4_acl_create_ok(struct nfsv4_compound *c, struct vnode *dvp, bool isdir)
 
 	if (c->c_setacl == NULL || nfsv4_create_acl_asgiven != 0)
 		return NFS4_OK;
-	return acl_hands_down(dvp, isdir, true) ? NFS4ERR_ACCESS : NFS4_OK;
+	return acl_hands_down(dvp, isdir, true) ? NFS4ERR_PERM : NFS4_OK;
 }
 
 /*
