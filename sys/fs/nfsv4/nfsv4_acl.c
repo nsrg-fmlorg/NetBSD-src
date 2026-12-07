@@ -455,7 +455,11 @@ int nfsv4_create_mode_mask = 0;
 
 /*
  * s6.4.3, case 4, for vp just made in dvp with neither mode nor ACL given;
- * excl for EXCLUSIVE4.  Whatever the file system inherited is replaced.
+ * excl for EXCLUSIVE4.  Whatever the file system inherited is replaced,
+ * and by the server's own credentials: the ACL is the one the RFC has the
+ * server give the file, not one its creator asks for, and what the file
+ * system inherited may not let the creator write an ACL at all, as when
+ * it has OWNER_RIGHTS@ (draft-ietf-nfsv4-acls-update-06 8.4.3).
  */
 uint32_t
 nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
@@ -525,7 +529,7 @@ nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
 		}
 	}
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	error = VOP_SETACL(vp, ACL_TYPE_NFS4, acl, cred);
+	error = VOP_SETACL(vp, ACL_TYPE_NFS4, acl, lwp0.l_cred);
 	VOP_UNLOCK(vp);
 	acl_free(acl);
 	if (error == 0)
