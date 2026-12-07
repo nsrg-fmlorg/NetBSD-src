@@ -34,6 +34,18 @@
  * includes the special identifiers other than the ones in acl_special[]:
  * draft-ietf-nfsv4-acls-update-06 8.4.3.2 counts on that error for the
  * ones a server does not know.
+ *
+ * A client that reads an ACL, drops the ACEs whose who it does not know
+ * and writes the rest back removes them unasked.  The acl and the dacl
+ * have been read by clients that know the special identifiers of RFC
+ * 8881 s6.2.1.5 and no others, so the ACEs of any other are not sent in
+ * those two, are NFS4ERR_BADOWNER when they come in them, and stay where
+ * they were when one of the two is set: the file system does that for
+ * ACL_TYPE_NFS4, see acl_nfs4_extwho in sys/kern/subr_acl_nfs4.c, which
+ * also has the switch back to the RFC's reading.  A client that knows
+ * them asks for the xdacl (nfsv4_proto.h), which is ACL_TYPE_NFS4X: which
+ * attribute is used says what the client understands, as RFC 8881
+ * s6.4.3.2 has the acl say of automatic inheritance.
  */
 
 #include <sys/cdefs.h>
@@ -45,6 +57,7 @@ __KERNEL_RCSID(0, "$NetBSD$");
 #include <sys/kmem.h>
 #include <sys/mount.h>
 #include <sys/systm.h>
+#include <sys/unistd.h>
 #include <sys/vnode.h>
 
 #include <fs/nfsv4/nfsv4_var.h>
@@ -111,16 +124,83 @@ nfsv4_acl_supported(struct vnode *vp)
 	return vp != NULL && (vp->v_mount->mnt_flag & MNT_NFS4ACLS) != 0;
 }
 
-/* The ACL of vp, to be given to acl_free(), or an NFS4ERR_. */
+/*
+ * The type for what the server itself reads and sets, which is every
+ * ACE: ACL_TYPE_NFS4X where the file system has it, and elsewhere
+ * ACL_TYPE_NFS4, which there is all there is.
+ */
+static acl_type_t
+nfsv4_acl_type_all(struct vnode *vp)
+{
+	register_t v;
+	int error;
+
+	vn_lock(vp, LK_SHARED | LK_RETRY);
+	error = VOP_PATHCONF(vp, _PC_ACL_NFS4X, &v);
+	VOP_UNLOCK(vp);
+	return error == 0 && v > 0 ? ACL_TYPE_NFS4X : ACL_TYPE_NFS4;
+}
+
+/*
+ * vfs.nfsv4.xdacl, from the option NFSV4_XDACL (see the module's
+ * Makefile), and vfs.nfsv4.xdacl_attr.  The xdacl is not of any RFC, and
+ * its number is not assigned, so it is off unless asked for: the number
+ * then means nothing here, as any other this server does not know.  The
+ * number is to be changed only while nothing is being served, to follow
+ * what the clients are set to if FATTR4_XDACL comes to mean something
+ * else.
+ */
+#ifdef NFSV4_XDACL
+int nfsv4_xdacl = 1;
+#else
+int nfsv4_xdacl = 0;
+#endif
+int nfsv4_xdacl_attr = FATTR4_XDACL;
+
+/* The bit of the xdacl in the third word of a bitmap4, or none. */
 uint32_t
-nfsv4_acl_get(struct vnode *vp, kauth_cred_t cred, struct acl **aclp)
+nfsv4_xdacl_w2(void)
+{
+	int n = nfsv4_xdacl_attr;
+
+	if (nfsv4_xdacl == 0 || n < FATTR4_XDACL_MIN || n > FATTR4_XDACL_MAX)
+		return 0;
+	return 1U << (n - 64);
+}
+
+/*
+ * Where the file system has ACEs for the xdacl to carry that the dacl
+ * does not, and the dacl's aclflag4 is kept, which is also the xdacl's.
+ */
+bool
+nfsv4_xdacl_supported(struct vnode *vp)
+{
+	register_t v;
+	int error;
+
+	if (nfsv4_xdacl_w2() == 0 || !nfsv4_dacl_supported(vp))
+		return false;
+	vn_lock(vp, LK_SHARED | LK_RETRY);
+	error = VOP_PATHCONF(vp, _PC_ACL_NFS4X, &v);
+	VOP_UNLOCK(vp);
+	return error == 0 && v > 0;
+}
+
+/*
+ * The ACL of vp, to be given to acl_free(), or an NFS4ERR_.  type is
+ * ACL_TYPE_NFS4 for the acl and the dacl and ACL_TYPE_NFS4X for the
+ * xdacl.
+ */
+uint32_t
+nfsv4_acl_get(struct vnode *vp, acl_type_t type, kauth_cred_t cred,
+    struct acl **aclp)
 {
 	struct acl *acl;
 	int error;
 
 	acl = acl_alloc(KM_SLEEP);
 	vn_lock(vp, LK_SHARED | LK_RETRY);
-	error = VOP_GETACL(vp, ACL_TYPE_NFS4, acl, cred);
+	error = VOP_GETACL(vp, type, acl, cred);
 	VOP_UNLOCK(vp);
 	if (error != 0) {
 		acl_free(acl);
@@ -227,7 +307,8 @@ nfsv4_dacl_put(XDR *x, const struct acl *acl, uint32_t flags)
 }
 
 static uint32_t
-acl_parse_who(XDR *x, struct acl_entry *ae, bool group, uint32_t flavor)
+acl_parse_who(XDR *x, struct acl_entry *ae, bool group, uint32_t flavor,
+    bool ext)
 {
 	char buf[NFSV4_IDSTR_MAX];
 	uint32_t len, id, st;
@@ -249,6 +330,13 @@ acl_parse_who(XDR *x, struct acl_entry *ae, bool group, uint32_t flavor)
 		if (strcmp(buf, acl_special[i].as_who) == 0) {
 			ae->ae_tag = acl_special[i].as_tag;
 			ae->ae_id = ACL_UNDEFINED_ID;
+			/*
+			 * Not of RFC 8881 s6.2.1.5, in an attribute that
+			 * has only those: as one this server does not
+			 * know, below.
+			 */
+			if (!ext && acl_nfs4_is_extwho(ae))
+				return NFS4ERR_BADOWNER;
 			return NFS4_OK;
 		}
 	}
@@ -266,10 +354,12 @@ acl_parse_who(XDR *x, struct acl_entry *ae, bool group, uint32_t flavor)
 
 /*
  * The nfsace4 array of an fattr4_acl, or of a dacl, to *aclp, which the
- * compound frees if nothing else does.
+ * compound frees if nothing else does.  ext for the special identifiers
+ * that RFC 8881 s6.2.1.5 does not list.
  */
 static uint32_t
-acl_parse_aces(XDR *x, uint32_t flavor, struct acl **aclp, bool dacl)
+acl_parse_aces(XDR *x, uint32_t flavor, struct acl **aclp, bool dacl,
+    bool ext)
 {
 	struct acl *acl;
 	struct acl_entry *ae;
@@ -301,7 +391,7 @@ acl_parse_aces(XDR *x, uint32_t flavor, struct acl **aclp, bool dacl)
 			return NFS4ERR_ATTRNOTSUPP;
 		}
 		st = acl_parse_who(x, ae,
-		    (flag & ACE4_IDENTIFIER_GROUP) != 0, flavor);
+		    (flag & ACE4_IDENTIFIER_GROUP) != 0, flavor, ext);
 		if (st != NFS4_OK)
 			return st;
 		/* RFC 8881 s6.2.1.4.1: it would apply to nothing, ever. */
@@ -338,24 +428,26 @@ uint32_t
 nfsv4_acl_parse(XDR *x, uint32_t flavor, struct acl **aclp)
 {
 
-	return acl_parse_aces(x, flavor, aclp, false);
+	return acl_parse_aces(x, flavor, aclp, false, acl_nfs4_extwho != 0);
 }
 
 /*
  * An fattr4_dacl, RFC 8881 s6.2.2: ALLOW and DENY only, which is all
  * acl_parse_aces() takes; aclflag4 bits that s6.4.3.2 does not define
- * "must be cleared", so are NFS4ERR_INVAL.
+ * "must be cleared", so are NFS4ERR_INVAL.  The xdacl is the same but
+ * for the who it may have.
  */
 uint32_t
 nfsv4_dacl_parse(XDR *x, uint32_t flavor, struct acl **aclp,
-    uint32_t *flagsp)
+    uint32_t *flagsp, bool xdacl)
 {
 
 	if (!xdr_u_int32_t(x, flagsp))
 		return NFS4ERR_BADXDR;
 	if ((*flagsp & ~ACL4_FLAGS) != 0)
 		return NFS4ERR_INVAL;
-	return acl_parse_aces(x, flavor, aclp, true);
+	return acl_parse_aces(x, flavor, aclp, true,
+	    xdacl || acl_nfs4_extwho != 0);
 }
 
 /*
@@ -490,7 +582,8 @@ nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
 		}
 		acl_nfs4_sync_acl_from_mode(acl, 0, va.va_uid);
 	} else {
-		st = nfsv4_acl_get(dvp, cred, &pacl);
+		/* All of it, as all of it is to be inherited. */
+		st = nfsv4_acl_get(dvp, nfsv4_acl_type_all(dvp), cred, &pacl);
 		if (st != NFS4_OK) {
 			acl_free(acl);
 			return st;
@@ -528,8 +621,9 @@ nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
 			return NFS4_OK;
 		}
 	}
+	/* And as given: nothing the file system inherited is to stay. */
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	error = VOP_SETACL(vp, ACL_TYPE_NFS4, acl, lwp0.l_cred);
+	error = VOP_SETACL(vp, nfsv4_acl_type_all(vp), acl, lwp0.l_cred);
 	VOP_UNLOCK(vp);
 	acl_free(acl);
 	if (error == 0)
@@ -558,12 +652,21 @@ nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred,
 	if (acl == NULL)
 		return NFS4_OK;
 	c->c_setacl = NULL;
+	/*
+	 * The acl and the dacl as ACL_TYPE_NFS4, under which the file
+	 * system keeps the ACEs that those two do not show.
+	 */
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	error = VOP_SETACL(vp, ACL_TYPE_NFS4, acl, aclcred);
+	error = VOP_SETACL(vp, c->c_xs.xs_xdacl ? ACL_TYPE_NFS4X :
+	    ACL_TYPE_NFS4, acl, aclcred);
 	VOP_UNLOCK(vp);
 	acl_free(acl);
-	if (error == 0)
+	if (error == 0) {
 		dacl_after_set(c, vp);
+		/* For attrsset, which has the third word from xs_did2. */
+		if (c->c_xs.xs_xdacl)
+			c->c_xs.xs_did2 |= nfsv4_xdacl_w2();
+	}
 	/* An ACL that cannot be stored, s6.2.1.2. */
 	if (error == EINVAL || error == EOPNOTSUPP)
 		return NFS4ERR_ATTRNOTSUPP;

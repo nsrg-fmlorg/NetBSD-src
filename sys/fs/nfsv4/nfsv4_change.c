@@ -648,7 +648,8 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 	if (vp != NULL && ((set & (1ULL << FATTR4_MODE |
 	    1ULL << FATTR4_OWNER | 1ULL << FATTR4_OWNER_GROUP |
 	    1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL)) != 0 ||
-	    (w2 & 1U << (FATTR4_MODE_SET_MASKED - 64)) != 0))
+	    (w2 & (1U << (FATTR4_MODE_SET_MASKED - 64) |
+	    nfsv4_xdacl_w2())) != 0))
 		nfsv4_layout_recall_vp(vp, true);
 	if (!nfsv4_attr_put_mask(c->c_rx, set, w2))
 		return NFS4ERR_RESOURCE;

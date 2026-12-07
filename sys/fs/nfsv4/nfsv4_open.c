@@ -159,10 +159,10 @@ open_vnode(struct nfsv4_compound *c, const struct nfsv4_args_open *oa,
 			if (st != NFS4_OK)
 				return st;
 		}
-		/* RFC 8881 s18.16.3 */
+		/* RFC 8881 s18.16.3; the xdacl is not there, as the dacl. */
 		if (oa->createmode == EXCLUSIVE4_1 &&
 		    ((set & ~nfsv4_attr_exclcreat) != 0 ||
-		    c->c_xs.xs_set2 != 0))
+		    c->c_xs.xs_set2 != 0 || c->c_xs.xs_xdacl))
 			return NFS4ERR_INVAL;
 	} else if (dvp == NULL)
 		/*

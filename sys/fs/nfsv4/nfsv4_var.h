@@ -29,6 +29,7 @@
 #ifndef _FS_NFSV4_NFSV4_VAR_H_
 #define _FS_NFSV4_NFSV4_VAR_H_
 
+#include <sys/acl.h>
 #include <sys/fstypes.h>
 #include <sys/queue.h>
 
@@ -110,6 +111,8 @@ struct nfsv4_xstore {
 	/* dacl, RFC 8881 s6.2.2: given, and its aclflag4 */
 	bool		xs_dacl;
 	uint32_t	xs_daclflags;
+	/* and that it came as the xdacl; see nfsv4_proto.h */
+	bool		xs_xdacl;
 };
 #define	NFSV4_RET		0	/* retention_set */
 #define	NFSV4_RETEVT		1	/* retentevt_set */
@@ -295,12 +298,15 @@ uint32_t nfsv4_xattr_op(struct nfsv4_compound *, uint32_t, union nfsv4_args *,
 	    nfsv4_op_t);
 
 bool	nfsv4_acl_supported(struct vnode *);
-uint32_t nfsv4_acl_get(struct vnode *, kauth_cred_t, struct acl **);
+uint32_t nfsv4_acl_get(struct vnode *, acl_type_t, kauth_cred_t,
+	    struct acl **);
 bool	nfsv4_acl_put(XDR *, const struct acl *);
 bool	nfsv4_dacl_put(XDR *, const struct acl *, uint32_t);
 uint32_t nfsv4_acl_parse(XDR *, uint32_t, struct acl **);
-uint32_t nfsv4_dacl_parse(XDR *, uint32_t, struct acl **, uint32_t *);
+uint32_t nfsv4_dacl_parse(XDR *, uint32_t, struct acl **, uint32_t *, bool);
 bool	nfsv4_dacl_supported(struct vnode *);
+bool	nfsv4_xdacl_supported(struct vnode *);
+uint32_t nfsv4_xdacl_w2(void);
 uint32_t nfsv4_dacl_flags(struct vnode *);
 uint32_t nfsv4_acl_set(struct nfsv4_compound *, struct vnode *, kauth_cred_t,
 	    kauth_cred_t);
@@ -309,6 +315,8 @@ uint32_t nfsv4_acl_create(struct nfsv4_compound *, struct vnode *,
 	    struct vnode *, bool, bool, kauth_cred_t);
 extern int nfsv4_excl_inherit;
 extern int nfsv4_create_mode_mask;
+extern int nfsv4_xdacl;
+extern int nfsv4_xdacl_attr;
 uint32_t nfsv4_attr_strid(bool, const char *, u_int, uint32_t, uint32_t *);
 uint32_t nfsv4_name_check(const struct nfsv4_compound *,
 	    const struct nfsv4_name *);

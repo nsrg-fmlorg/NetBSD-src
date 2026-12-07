@@ -85,6 +85,13 @@ CPPFLAGS+=	-DNFSV4_CB_VERS1
 # against RFC 8881 s6.4.3's SHOULD that they be inherited unchanged.  Not
 # set: nothing is known to need it.  See nfsv4_acl.c.
 #CPPFLAGS+=	-DNFSV4_CREATE_MODE_MASK
+#
+# NFSV4_XDACL: serve the xdacl attribute, which carries the ACEs that
+# the acl and the dacl leave out, under a number that nothing has
+# assigned (FATTR4_XDACL, vfs.nfsv4.xdacl_attr).  Not set, so that the
+# number is not on the wire unasked: vfs.nfsv4.xdacl turns it on.  See
+# nfsv4_acl.c and nfsv4_proto.h.
+#CPPFLAGS+=	-DNFSV4_XDACL
 
 WARNS=	3
 

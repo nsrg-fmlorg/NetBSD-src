@@ -844,6 +844,23 @@ nfsv4_sysctl_ff_fence(SYSCTLFN_ARGS)
 	return 0;
 }
 
+/* Only where this server has no attribute; see nfsv4_proto.h. */
+static int
+nfsv4_sysctl_xdacl_attr(SYSCTLFN_ARGS)
+{
+	struct sysctlnode node = *rnode;
+	int error, v = nfsv4_xdacl_attr;
+
+	node.sysctl_data = &v;
+	error = sysctl_lookup(SYSCTLFN_CALL(&node));
+	if (error != 0 || newp == NULL)
+		return error;
+	if (v < FATTR4_XDACL_MIN || v > FATTR4_XDACL_MAX)
+		return EINVAL;
+	nfsv4_xdacl_attr = v;
+	return 0;
+}
+
 /* Writing anything recalls every layout, RFC 8881 s12.5.5. */
 static int
 nfsv4_sysctl_layout_recall(SYSCTLFN_ARGS)
@@ -1084,6 +1101,14 @@ nfsv4_sysctl_init(void)
 	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
 	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "create_mode_mask", SYSCTL_DESCR("Mask inherited ACEs by a default mode on create"),
 	    NULL, 0, &nfsv4_create_mode_mask, 0,
+	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
+	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
+	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "xdacl", SYSCTL_DESCR("Serve the xdacl attribute, which is of no RFC"),
+	    NULL, 0, &nfsv4_xdacl, 0,
+	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
+	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
+	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "xdacl_attr", SYSCTL_DESCR("Number of the xdacl attribute, a placeholder; not to be changed while serving"),
+	    nfsv4_sysctl_xdacl_attr, 0, NULL, 0,
 	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
 	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
 	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "utf8only", SYSCTL_DESCR("Version 4.1 takes only UTF-8 names"),

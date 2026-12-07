@@ -336,6 +336,19 @@
 #define	FATTR4_MODE_SET_MASKED	74	/* RFC 8881 s6.2.5, Table 5 */
 #define	FATTR4_SUPPATTR_EXCLCREAT	75	/* RFC 8881 s5.8.1.14 */
 #define	FATTR4_FS_CHARSET_CAP	76	/* RFC 8881 s5.8.2.11 */
+/*
+ * xdacl: the dacl with every ACE in it, those of the special identifiers
+ * that RFC 8881 s6.2.1.5 does not list among them; the acl and the dacl
+ * leave those out.  An nfsacl41, RFC 8881 s6.4.3.2.  It is of no RFC or
+ * draft, and the number is a placeholder that nothing has assigned: this
+ * is only what vfs.nfsv4.xdacl_attr starts as, and nothing is sent or
+ * taken under it unless vfs.nfsv4.xdacl is set.  See nfsv4_acl.c.
+ */
+#ifndef FATTR4_XDACL
+#define	FATTR4_XDACL		95
+#endif
+#define	FATTR4_XDACL_MIN	77	/* past what this server has */
+#define	FATTR4_XDACL_MAX	95	/* the last of three words */
 
 /* RFC 8881 s14.4 */
 #define	FSCHARSET_CAP4_CONTAINS_NON_UTF8	0x1
