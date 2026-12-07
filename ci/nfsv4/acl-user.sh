@@ -14,8 +14,10 @@ mkdir -p "$W/inc"
 : >"$W/inc/namespace.h"
 P=$S/lib/libc/posix1e
 CF="-O2 -D_ACL_PRIVATE -I$S/sys -I$W/inc -I$P"
-cc $CF -o "$W/setfacl" "$S"/bin/setfacl/*.c "$P"/*.c >"$W/log" 2>&1 ||
-    { tail -30 "$W/log"; exit 1; }
-cc $CF -o "$W/getfacl" "$S"/bin/getfacl/*.c "$P"/*.c >>"$W/log" 2>&1 ||
-    { tail -30 "$W/log"; exit 1; }
+# The symbol versions of acl_compat.c only make sense in libc.
+L=$(ls "$P"/*.c | grep -v /acl_compat.c)
+cc $CF -o "$W/setfacl" "$S"/bin/setfacl/*.c $L >"$W/log" 2>&1 ||
+    { grep -n 'error' "$W/log" | head -20; exit 1; }
+cc $CF -o "$W/getfacl" "$S"/bin/getfacl/*.c $L >>"$W/log" 2>&1 ||
+    { grep -n 'error' "$W/log" | head -20; exit 1; }
 ls -l "$W/setfacl" "$W/getfacl"

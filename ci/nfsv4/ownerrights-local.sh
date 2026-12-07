@@ -10,6 +10,7 @@ GRP='g:proj:rwxpDdaARWcs:fd:allow'
 ORI='owner_rights@:c:fd:allow'
 uname -v | cut -c1-70
 which setfacl getfacl
+[ -x /var/tmp/aclu/setfacl ] || { echo "the tree's setfacl was not built"; exit 1; }
 zfs get -H -o name,property,value aclmode,aclinherit tank/x tank/d
 area() {
 	mkdir -p $1; chown root:proj $1; chmod 770 $1
