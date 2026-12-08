@@ -310,7 +310,12 @@ jobs:
           (while sleep 60; do
              echo "=== watch $(date +%T)"
              ps -eo pid,stat,wchan:32,etime,args | grep -E 'sudo|rm |cat|cp |install|nfs4_|stat |sh -c' | grep -v grep | cut -c1-200 | head -20
-             timeout 15 ssh -o ConnectTimeout=10 netbsd 'ps -axo pid,lid,wchan,stat,time,command | grep -E "nfsd|zfs" | grep -v grep | head -15' 2>&1 | sed 's/^/  server: /'
+             for p in $(ps -eo pid,stat | awk '$2 ~ /D/ {print $1}'); do
+               echo "  stack of $p:"; sudo cat /proc/$p/stack 2>&1 | head -12 | sed 's/^/    /'
+             done
+             # Which NFS operations are being sent, and with what errors.
+             sudo grep -E '^ +[A-Z_]+: +[0-9]' /proc/self/mountstats 2>/dev/null | awk '$2 > 0' | head -40 | sed 's/^/  ops: /'
+             timeout 15 ssh -o ConnectTimeout=10 netbsd 'ps -axs -o pid,lid,wchan,stat,command | awk "\$3 != \"-\" && \$3 != \"select\" && \$3 != \"pause\" && \$3 != \"wait\" && \$3 != \"nanoslp\" && \$3 != \"kqueue\" && \$3 != \"ttyraw\"" | head -40' 2>&1 | grep -v Warning | sed 's/^/  server: /'
            done) > out/ownerrights-watch.txt 2>&1 &
           sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
           VERS=4.0 sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
