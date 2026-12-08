@@ -317,6 +317,11 @@ jobs:
              sudo grep -E '^ +[A-Z_]+: +[0-9]' /proc/self/mountstats 2>/dev/null | awk '$2 > 0' | head -40 | sed 's/^/  ops: /'
              timeout 15 ssh -o ConnectTimeout=10 netbsd 'ps -axs -o pid,lid,wchan,stat,command | awk "\$3 != \"-\" && \$3 != \"select\" && \$3 != \"pause\" && \$3 != \"wait\" && \$3 != \"nanoslp\" && \$3 != \"kqueue\" && \$3 != \"ttyraw\"" | head -40' 2>&1 | grep -v Warning | sed 's/^/  server: /'
            done) > out/ownerrights-watch.txt 2>&1 &
+          # The server has stopped answering even ssh partway through,
+          # with nothing on its console: a kernel that spins.  Let the
+          # software watchdog panic it when user space no longer runs,
+          # and have ddb print where every thread is on the console.
+          ssh netbsd 'sysctl -w ddb.onpanic=1; sysctl -w ddb.commandonenter="bt;show all locks;ps /l;bt /a 0"; wdogctl -u -p 45 swwdog0; wdogctl' || true
           sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
           VERS=4.0 sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
       - name: OWNER_RIGHTS@ on the server itself, and what ZFS logs
@@ -432,8 +437,8 @@ jobs:
           # also when the machine no longer answers.
           S=$(find /home/runner /tmp -name '*.serial.log' 2>/dev/null | head -1)
           echo "serial log: ${S:-none}"
-          [ -z "$S" ] || tail -c 20000 "$S" > out/serial.txt
-          tail -60 out/serial.txt
+          [ -z "$S" ] || tail -c 60000 "$S" > out/serial.txt
+          tail -300 out/serial.txt
       - name: Summarise
         if: always()
         run: |
