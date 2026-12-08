@@ -723,7 +723,9 @@ int nfsv4_create_acl_asgiven = 0;
  * WRITE_ACL: where OWNER_RIGHTS@ is inherited the owner holds none unless
  * an ACE names it), remove vp again, which releases it, and refuse.  Root,
  * and whoever an ACE gives WRITE_ACL, could set the ACL just after the
- * create anyway, and pass.
+ * create anyway, and pass.  The ACL is set here, with the creator's
+ * credentials, rather than VOP_ACCESS(VWRITE_ACL) asked, which a file
+ * system may answer from the mode; nfsv4_acl_create() sets it again.
  */
 uint32_t
 nfsv4_acl_create_ok(struct nfsv4_compound *c, struct vnode *dvp,
@@ -734,7 +736,9 @@ nfsv4_acl_create_ok(struct nfsv4_compound *c, struct vnode *dvp,
 	if (c->c_setacl == NULL || nfsv4_create_acl_asgiven != 0)
 		return NFS4_OK;
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	if (VOP_ACCESS(vp, VWRITE_ACL, cred) == 0) {
+	error = VOP_SETACL(vp, c->c_xs.xs_xdacl ? ACL_TYPE_NFS4X :
+	    ACL_TYPE_NFS4, c->c_setacl, cred);
+	if (error != EPERM && error != EACCES) {
 		VOP_UNLOCK(vp);
 		return NFS4_OK;
 	}
