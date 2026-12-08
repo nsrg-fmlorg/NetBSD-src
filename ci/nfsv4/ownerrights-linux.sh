@@ -47,15 +47,29 @@ sudo mkdir -p $m
 # server's processes are waiting on.
 TMO=${TMO:-60}
 srvwait() {
-	tail -c 3000 /home/runner/work/_actions/vmactions/netbsd-vm/v1/output/*.serial.log 2>/dev/null |
+	tail -c 3000 $(find /home/runner /tmp -name '*.serial.log' 2>/dev/null | head -1) 2>/dev/null |
 	    tr -d '\r' | tail -15 | sed 's/^/    console: /'
 	ssh -o ConnectTimeout=10 netbsd 'ps -axo pid,lid,wchan,stat,time,command | grep -E "nfsd|zfs|  PID" | grep -v grep | head -40' 2>&1 |
 	    sed 's/^/    server: /'
 }
+# Its own status variable: state() and as() use r.  A process that waits
+# on a hard mount may not die even to SIGKILL, so it is waited for in the
+# background and left behind past the limit.
 tmo() {
-	timeout -k 5 $TMO "$@"; r=$?
-	[ $r -ne 124 ] && [ $r -ne 137 ] || { echo "  TIMEOUT ${TMO}s at $(date +%T): $*" | cut -c1-160; srvwait; }
-	return $r
+	timeout -s KILL $TMO "$@" &
+	_p=$!
+	_t=0
+	while kill -0 $_p 2>/dev/null && [ $_t -lt $((TMO + 5)) ]; do
+		sleep 1; _t=$((_t + 1))
+	done
+	if kill -0 $_p 2>/dev/null; then
+		echo "  TIMEOUT ${TMO}s at $(date +%T), left behind: $*" | cut -c1-160
+		srvwait
+		return 124
+	fi
+	wait $_p; _r=$?
+	[ $_r -ne 124 ] && [ $_r -ne 137 ] || { echo "  TIMEOUT ${TMO}s at $(date +%T): $*" | cut -c1-160; srvwait; }
+	return $_r
 }
 GRP='rwaDdxtTnNcy'	# members: everything but write_acl (C) and write_owner (o)
 nproj() { tmo sudo nfs4_getfacl "$1" 2>/dev/null | grep -c ':3000:'; }

@@ -417,7 +417,9 @@ jobs:
           ssh -o ConnectTimeout=20 netbsd "uname -a; modstat | grep -E 'xdr|oncrpc|nfsv4'; ps -ax | grep -c nfsv4; dmesg | tail -40" | tee out/kernel.txt || echo no answer
           # What reached the console, a panic or ddb's prompt among it,
           # also when the machine no longer answers.
-          tail -c 20000 /home/runner/work/_actions/vmactions/netbsd-vm/v1/output/*.serial.log > out/serial.txt 2>&1 || true
+          S=$(find /home/runner /tmp -name '*.serial.log' 2>/dev/null | head -1)
+          echo "serial log: ${S:-none}"
+          [ -z "$S" ] || tail -c 20000 "$S" > out/serial.txt
           tail -60 out/serial.txt
       - name: Summarise
         if: always()
