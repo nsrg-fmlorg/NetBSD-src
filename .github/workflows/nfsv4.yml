@@ -304,6 +304,14 @@ jobs:
         continue-on-error: true
         timeout-minutes: 40
         run: |
+          # A watch apart from the script: every 60 s, what the client's
+          # processes wait on and what the server's nfsd threads wait on,
+          # so a hang shows where it is whatever the script is doing.
+          (while sleep 60; do
+             echo "=== watch $(date +%T)"
+             ps -eo pid,stat,wchan:32,etime,args | grep -E 'sudo|rm |cat|cp |install|nfs4_|stat |sh -c' | grep -v grep | cut -c1-200 | head -20
+             timeout 15 ssh -o ConnectTimeout=10 netbsd 'ps -axo pid,lid,wchan,stat,time,command | grep -E "nfsd|zfs" | grep -v grep | head -15' 2>&1 | sed 's/^/  server: /'
+           done) > out/ownerrights-watch.txt 2>&1 &
           sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
           VERS=4.0 sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
       - name: OWNER_RIGHTS@ on the server itself, and what ZFS logs
