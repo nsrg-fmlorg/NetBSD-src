@@ -41,30 +41,44 @@ ssh netbsd 'groupadd -g 3000 proj; groupadd -g 3001 solo
     useradd -u 2003 -g 100 out; id m1'
 m=/mnt/or
 sudo mkdir -p $m
+# Every operation on the mount under a limit, with the time: the mount is
+# hard, and a server that does not answer would otherwise hold the step
+# until its own limit with nothing in the log.  On a timeout, what the
+# server's processes are waiting on.
+TMO=${TMO:-60}
+srvwait() {
+	ssh -o ConnectTimeout=10 netbsd 'ps -axo pid,lid,wchan,stat,time,command | grep -E "nfsd|zfs|  PID" | grep -v grep | head -40' 2>&1 |
+	    sed 's/^/    server: /'
+}
+tmo() {
+	timeout -k 5 $TMO "$@"; r=$?
+	[ $r -ne 124 ] && [ $r -ne 137 ] || { echo "  TIMEOUT ${TMO}s at $(date +%T): $*" | cut -c1-160; srvwait; }
+	return $r
+}
 GRP='rwaDdxtTnNcy'	# members: everything but write_acl (C) and write_owner (o)
-nproj() { sudo nfs4_getfacl "$1" 2>/dev/null | grep -c ':3000:'; }
+nproj() { tmo sudo nfs4_getfacl "$1" 2>/dev/null | grep -c ':3000:'; }
 nori() {
 	if [ -n "${SRVACL:-}" ]; then
 		ssh netbsd "/var/tmp/aclu/getfacl -q '/tank/x${1#$m}'" 2>/dev/null |
 		    grep -c 'owner_rights@'
 	else
-		sudo nfs4_getfacl "$1" 2>/dev/null | grep -c 'OWNER_RIGHTS@'
+		tmo sudo nfs4_getfacl "$1" 2>/dev/null | grep -c 'OWNER_RIGHTS@'
 	fi
 }
-as() { o=$(sudo -u "$1" sh -c "$2" 2>&1 </dev/null); r=$?
-	echo "  rc=$r $1: $2" | cut -c1-120
+as() { t0=$(date +%s); o=$(tmo sudo -u "$1" sh -c "$2" 2>&1 </dev/null); r=$?
+	echo "  rc=$r $1: $2 [$(date +%T) $(($(date +%s) - t0))s]" | cut -c1-140
 	[ -z "$o" ] || echo "$o" | head -4 | sed 's/^/    out: /' | cut -c1-150; }
 state() {
-	sudo stat -c '  mode %A owner %U:%G' "$1"
+	tmo sudo stat -c '  mode %A owner %U:%G' "$1"
 	for v in m1 m2 out; do
-		sudo -u $v cat "$1" >/dev/null 2>&1 && r=r || r=-
-		sudo -u $v sh -c ": >> '$1'" >/dev/null 2>&1 && w=w || w=-
+		tmo sudo -u $v cat "$1" >/dev/null 2>&1 && r=r || r=-
+		tmo sudo -u $v sh -c ": >> '$1'" >/dev/null 2>&1 && w=w || w=-
 		printf '  %s:%s%s' $v $r $w
 	done
 	echo "   named-proj=$(nproj "$1") owner_rights=$(nori "$1")"
-	echo "  content: $(sudo cat "$1" | tr '\n' '|' | cut -c1-40)"
+	echo "  content: $(tmo sudo cat "$1" | tr '\n' '|' | cut -c1-40)"
 }
-fresh() { sudo rm -f "$1"; sudo -u m1 sh -c "umask 022; echo a > '$1'"; }
+fresh() { tmo sudo rm -f "$1"; tmo sudo -u m1 sh -c "umask 022; echo a > '$1'"; }
 try() { d=$1; u=$2; shift 2; f=$d/f; fresh $f; as $u "$*"; state $f; }
 area() { # dir label extra-aces
 	d=$1; echo; echo "##### $2 ($d)"

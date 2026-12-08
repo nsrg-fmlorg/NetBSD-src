@@ -302,7 +302,7 @@ jobs:
       - name: OWNER_RIGHTS@ in a group area on ZFS, from the Linux client
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
         continue-on-error: true
-        timeout-minutes: 90
+        timeout-minutes: 40
         run: |
           sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
           VERS=4.0 sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" || true
@@ -316,7 +316,7 @@ jobs:
       - name: The SETATTR after an exclusive create, RFC 8881 s6.4.3
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 10
         run: |
           cp ci/nfsv4/excl40.py "$HOME/pynfs/nfs4.0/"
           cp ci/nfsv4/excl41.py "$HOME/pynfs/nfs4.1/"
@@ -346,6 +346,7 @@ jobs:
       - name: OWNER_RIGHTS@ from the FreeBSD client
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
         continue-on-error: true
+        timeout-minutes: 20
         run: |
           ssh -f -N -o ExitOnForwardFailure=yes -R 2049:127.0.0.1:2049 freebsd
           sleep 2

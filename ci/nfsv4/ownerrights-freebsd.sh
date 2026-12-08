@@ -12,20 +12,30 @@ pw useradd out -u 2003 -g 100 -m
 sysctl vfs.nfs.enable_uidtostring=1 >/dev/null 2>&1
 m=/mnt/or
 mkdir -p /mnt
+# Every operation on the mount under a limit, with the time; see
+# ownerrights-linux.sh.
+TMO=${TMO:-60}
+tmo() {
+	timeout -k 5 $TMO "$@"; r=$?
+	[ $r -ne 124 ] && [ $r -ne 137 ] || { echo "  TIMEOUT ${TMO}s at $(date +%T): $*" | cut -c1-160
+	    procstat -kk $(pgrep -U 2001,2002,2003) 2>/dev/null | cut -c1-200 | head -20 | sed 's/^/    /'; }
+	return $r
+}
 mount -t nfs -o nfsv4,minorversion=1,port=2049,tcp 127.0.0.1:/tank/x /mnt; echo "mount rc=$?"
 mount | grep /mnt
-as() { o=$(su -m "$1" -c "$2" 2>&1 </dev/null); r=$?; echo "  rc=$r $1: $2" | cut -c1-120
+as() { t0=$(date +%s); o=$(tmo su -m "$1" -c "$2" 2>&1 </dev/null); r=$?
+	echo "  rc=$r $1: $2 [$(date +%T) $(($(date +%s) - t0))s]" | cut -c1-140
 	[ -z "$o" ] || echo "$o" | head -4 | sed 's/^/    out: /' | cut -c1-150; }
 state() {
 	stat -f '  mode %Sp owner %Su:%Sg' "$1"
 	for v in m1 m2 out; do
-		su -m $v -c "cat $1" >/dev/null 2>&1 && r=r || r=-
-		su -m $v -c "sh -c ': >> $1'" >/dev/null 2>&1 && w=w || w=-
+		tmo su -m $v -c "cat $1" >/dev/null 2>&1 && r=r || r=-
+		tmo su -m $v -c "sh -c ': >> $1'" >/dev/null 2>&1 && w=w || w=-
 		printf '  %s:%s%s' $v $r $w
 	done; echo
 	echo "  content: $(tr '\n' '|' <"$1" | cut -c1-40)"
 }
-fresh() { rm -f "$1"; su -m m1 -c "umask 022; echo a > $1"; }
+fresh() { tmo rm -f "$1"; tmo su -m m1 -c "umask 022; echo a > $1"; }
 echo "--- the area and a file in it, as FreeBSD shows them"
 getfacl $m; echo "  getfacl rc=$?"
 fresh $m/f; getfacl $m/f; echo "  getfacl rc=$?"; state $m/f
