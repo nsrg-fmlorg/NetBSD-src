@@ -562,6 +562,7 @@ nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
 	struct vattr va;
 	bool isdir = vp->v_type == VDIR;
 	acl_flag_t flags;
+	acl_type_t type;
 	uint32_t st;
 	u_int i;
 	int error;
@@ -621,9 +622,13 @@ nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
 			return NFS4_OK;
 		}
 	}
-	/* And as given: nothing the file system inherited is to stay. */
+	/*
+	 * And as given: nothing the file system inherited is to stay.  The
+	 * type is asked first: nfsv4_acl_type_all() locks vp itself.
+	 */
+	type = nfsv4_acl_type_all(vp);
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	error = VOP_SETACL(vp, nfsv4_acl_type_all(vp), acl, lwp0.l_cred);
+	error = VOP_SETACL(vp, type, acl, lwp0.l_cred);
 	VOP_UNLOCK(vp);
 	acl_free(acl);
 	if (error == 0)
