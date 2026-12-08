@@ -47,6 +47,8 @@ sudo mkdir -p $m
 # server's processes are waiting on.
 TMO=${TMO:-60}
 srvwait() {
+	tail -c 3000 /home/runner/work/_actions/vmactions/netbsd-vm/v1/output/*.serial.log 2>/dev/null |
+	    tr -d '\r' | tail -15 | sed 's/^/    console: /'
 	ssh -o ConnectTimeout=10 netbsd 'ps -axo pid,lid,wchan,stat,time,command | grep -E "nfsd|zfs|  PID" | grep -v grep | head -40' 2>&1 |
 	    sed 's/^/    server: /'
 }

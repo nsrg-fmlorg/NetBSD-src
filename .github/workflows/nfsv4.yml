@@ -415,6 +415,10 @@ jobs:
         if: always()
         run: |
           ssh -o ConnectTimeout=20 netbsd "uname -a; modstat | grep -E 'xdr|oncrpc|nfsv4'; ps -ax | grep -c nfsv4; dmesg | tail -40" | tee out/kernel.txt || echo no answer
+          # What reached the console, a panic or ddb's prompt among it,
+          # also when the machine no longer answers.
+          tail -c 20000 /home/runner/work/_actions/vmactions/netbsd-vm/v1/output/*.serial.log > out/serial.txt 2>&1 || true
+          tail -60 out/serial.txt
       - name: Summarise
         if: always()
         run: |
