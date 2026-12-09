@@ -81,7 +81,7 @@ jobs:
       - run: sh ci/nfsv4/build.sh modules "$PWD/nb" "$PWD/out"
       # ZFS failing must not keep FFS and tmpfs from being measured.
       - continue-on-error: true
-        if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(steps.select.outputs.tests, ' ownerrights ')
+        if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(steps.select.outputs.tests, ' ownerrights ') || contains(steps.select.outputs.tests, ' draft06 ')
         run: sh ci/nfsv4/zfs-module.sh "$(cat ci/nfsv4/zfs-sha)" "$PWD/nb" "$PWD/out"
       # The heavy stage, and a push that changes the script itself.
       - if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(steps.select.outputs.tests, ' each ')
@@ -136,7 +136,7 @@ jobs:
           scp ci/nfsv4/ctime.c ci/nfsv4/ctime.sh netbsd:/var/tmp/nfsv4/
           ssh netbsd 'sh /var/tmp/nfsv4/ctime.sh' | tee out/ctime-stock.txt
       - name: The ZFS userland, on the stock kernel
-        if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights ')
+        if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights ') || contains(needs.build.outputs.tests, ' draft06 ')
         continue-on-error: true
         run: |
           ssh netbsd 'mkdir -p /var/tmp/nfsv4'
@@ -335,7 +335,7 @@ jobs:
           ssh netbsd 'sh /var/tmp/nfsv4/ownerrights-local.sh' 2>&1 | tee out/ownerrights-local.txt || true
       - name: What is left of draft-ietf-nfsv4-acls-update-06, and ACL_Choice
         id: or_d6
-        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights ') || contains(needs.build.outputs.tests, ' draft06 '))
         continue-on-error: true
         timeout-minutes: 20
         run: |

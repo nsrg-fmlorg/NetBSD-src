@@ -330,7 +330,7 @@ open_access(const struct nfsv4_compound *c, const struct nfsv4_cfh *cf,
 		error = nfsv4_access_vp(&t, VWRITE);
 		/* Whoever may append may open to; see nfsv4_op_write(). */
 		if (error == EACCES && nfsv4_acl_supported(vp))
-			error = nfsv4_access_vp(&t, VAPPEND);
+			error = nfsv4_access_vp(&t, VWRITE | VAPPEND);
 		if (error != 0)
 			return nfsv4_errno(error);
 	}
@@ -1383,7 +1383,7 @@ nfsv4_op_write(struct nfsv4_compound *c, union nfsv4_args *a)
 	 * is looked at below, under the lock the write is done in.
 	 */
 	if (error == EACCES && nfsv4_acl_supported(vp) &&
-	    nfsv4_access_vp(cf, VAPPEND) == 0) {
+	    nfsv4_access_vp(cf, VWRITE | VAPPEND) == 0) {
 		error = 0;
 		append = true;
 	}
