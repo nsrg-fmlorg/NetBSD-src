@@ -68,6 +68,8 @@ def numbers(choice, xdacl):
 numbers(CHOICE, XDACL)
 
 def name(st):
+    if isinstance(st, bool):
+        return str(st)
     if isinstance(st, int):
         return ERR.get(st, nfsstat4.get(st, st))
     return st
@@ -179,7 +181,7 @@ def hasbit(bm, n):
     return (bm >> n) & 1 if isinstance(bm, int) else \
         (len(bm) > n // 32 and (bm[n // 32] >> (n % 32)) & 1)
 
-base = path('d6-%s' % stamp.decode())
+base = path('x', 'd6-%s' % stamp.decode())
 def aclmode(m):
     rc, out = srv('LD_LIBRARY_PATH=/lib zfs set aclmode=%s %s/d' % (m, POOL))
     if rc != 0:
@@ -187,6 +189,8 @@ def aclmode(m):
 srv('sysctl -w vfs.nfsv4.xdacl=1; sysctl -w vfs.generic.acl_nfs4_extwho=0')
 B = mkdir(base)
 t('a directory to work in', isinstance(B, bytes), True)
+if not isinstance(B, bytes):
+    print('failures: 1'); sys.exit(1)
 setx(B, OPEN_EVERY)
 
 print('=== C1: ACL_Choice (5.9, 12)')
