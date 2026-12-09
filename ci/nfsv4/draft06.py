@@ -30,6 +30,8 @@ ACE4_READ_EXT_ATTRS = 0x00200000
 ACE4_WRITE_EXT_ATTRS = 0x00400000
 ACE4_SACL_ACCESS = 0x00800000
 ACE4_WRITE_RETENTION = 0x00000200
+NFS4ERR_ACLST_POORFIT, NFS4ERR_ACLST_NOFIT = 10195, 10196
+NFS4ERR_ACLST_TOOBIG, NFS4ERR_ACLFT_TOOBIG = 10197, 10198
 ERR = {10195: 'NFS4ERR_ACLST_POORFIT', 10196: 'NFS4ERR_ACLST_NOFIT',
        10197: 'NFS4ERR_ACLST_TOOBIG', 10198: 'NFS4ERR_ACLFT_TOOBIG'}
 # pynfs refuses a status it has no name for.
@@ -279,11 +281,11 @@ for on in (0, 1):
     t('choice=%d: 255 ACEs' % on, setacl(root, F, many(255)),
       NFS4ERR_ACLST_TOOBIG if on else NFS4ERR_ATTRNOTSUPP)
     t('choice=%d: 200 ACEs (past the 124 of 12.4)' % on,
-      setacl(root, F, many(200)), 10196 if on else NFS4ERR_NOSPC)
+      setacl(root, F, many(200)), NFS4ERR_ACLST_NOFIT if on else NFS4ERR_NOSPC)
     # 124 shown, and an OWNER_RIGHTS@ kept: 125, which chmod could not split.
     setx(F, [ace(b'OWNER_RIGHTS@', ACE4_READ_ACL)] + OPEN_EVERY)
     t('choice=%d: 124 ACEs and a kept OWNER_RIGHTS@' % on,
-      setacl(root, F, many(124)), 10195 if on else NFS4ERR_NOSPC)
+      setacl(root, F, many(124)), NFS4ERR_ACLST_POORFIT if on else NFS4ERR_NOSPC)
     t('choice=%d: 124 ACEs through the xdacl' % on,
       put(root, F, {XDACL: nfsacl41(0, many(124))}), NFS4_OK)
     t('choice=%d: 255 in a sacl' % on, put(root, F, {FATTR4_SACL:
