@@ -41,7 +41,8 @@ root = fh_of(export)
 res = s.compound([op.putfh(root), op.getattr(nfs4lib.list2bitmap([FATTR4_SUPPORTED_ATTRS]))])
 sup = nfs4lib.bitmap2list(res.resarray[-1].obj_attributes[FATTR4_SUPPORTED_ATTRS])
 t("s6.2.2 supported", FATTR4_DACL in sup, True)
-t("s6.2.3 sacl not supported, no AUDIT or ALARM", FATTR4_SACL in sup, False)
+# draft-ietf-nfsv4-acls-update-06 5.11: always empty, where the dacl is.
+t("s6.2.3 sacl supported, empty", FATTR4_SACL in sup, True)
 
 res = s.compound([op.putfh(root), op.create(createtype4(NF4DIR), stamp + b"d",
                                            {FATTR4_MODE: 0o755}), op.getfh()])
