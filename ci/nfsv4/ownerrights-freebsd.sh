@@ -16,10 +16,10 @@ mkdir -p /mnt
 # ownerrights-linux.sh.
 TMO=${TMO:-60}
 tmo() {
-	timeout -k 5 $TMO "$@"; r=$?
-	[ $r -ne 124 ] && [ $r -ne 137 ] || { echo "  TIMEOUT ${TMO}s at $(date +%T): $*" | cut -c1-160
+	timeout -k 5 $TMO "$@"; _r=$?
+	[ $_r -ne 124 ] && [ $_r -ne 137 ] || { echo "  TIMEOUT ${TMO}s at $(date +%T): $*" | cut -c1-160
 	    procstat -kk $(pgrep -U 2001,2002,2003) 2>/dev/null | cut -c1-200 | head -20 | sed 's/^/    /'; }
-	return $r
+	return $_r
 }
 mount -t nfs -o nfsv4,minorversion=1,port=2049,tcp 127.0.0.1:/tank/x /mnt; echo "mount rc=$?"
 mount | grep /mnt
