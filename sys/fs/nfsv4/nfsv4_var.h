@@ -113,6 +113,10 @@ struct nfsv4_xstore {
 	uint32_t	xs_daclflags;
 	/* and that it came as the xdacl; see nfsv4_proto.h */
 	bool		xs_xdacl;
+	/* sacl, RFC 8881 s6.2.3: given (it can only be empty) */
+	bool		xs_sacl;
+	/* ACL_Choice is returned here, so its errors may be */
+	bool		xs_choice;
 };
 #define	NFSV4_RET		0	/* retention_set */
 #define	NFSV4_RETEVT		1	/* retentevt_set */
@@ -302,8 +306,15 @@ uint32_t nfsv4_acl_get(struct vnode *, acl_type_t, kauth_cred_t,
 	    struct acl **);
 bool	nfsv4_acl_put(XDR *, const struct acl *);
 bool	nfsv4_dacl_put(XDR *, const struct acl *, uint32_t);
-uint32_t nfsv4_acl_parse(XDR *, uint32_t, struct acl **);
-uint32_t nfsv4_dacl_parse(XDR *, uint32_t, struct acl **, uint32_t *, bool);
+uint32_t nfsv4_acl_parse(XDR *, uint32_t, struct acl **, bool);
+uint32_t nfsv4_dacl_parse(XDR *, uint32_t, struct acl **, uint32_t *, bool,
+	    bool);
+uint32_t nfsv4_sacl_parse(XDR *, bool);
+bool	nfsv4_sacl_put(XDR *);
+uint32_t nfsv4_sacl_access(struct vnode *, kauth_cred_t, bool);
+uint32_t nfsv4_choice_w2(void);
+bool	nfsv4_choice_supported(struct vnode *);
+bool	nfsv4_choice_put(XDR *, struct vnode *);
 bool	nfsv4_dacl_supported(struct vnode *);
 bool	nfsv4_xdacl_supported(struct vnode *);
 uint32_t nfsv4_xdacl_w2(void);
@@ -319,6 +330,8 @@ extern int nfsv4_excl_inherit;
 extern int nfsv4_create_mode_mask;
 extern int nfsv4_xdacl;
 extern int nfsv4_xdacl_attr;
+extern int nfsv4_acl_choice;
+extern int nfsv4_acl_choice_attr;
 extern int nfsv4_create_acl_asgiven;
 uint32_t nfsv4_attr_strid(bool, const char *, u_int, uint32_t, uint32_t *);
 uint32_t nfsv4_name_check(const struct nfsv4_compound *,

@@ -101,6 +101,13 @@ CPPFLAGS+=	-DNFSV4_CB_VERS1
 # number is not on the wire unasked: vfs.nfsv4.xdacl turns it on.  See
 # nfsv4_acl.c and nfsv4_proto.h.
 #CPPFLAGS+=	-DNFSV4_XDACL
+#
+# NFSV4_ACL_CHOICE: serve the ACL_Choice attribute of
+# draft-ietf-nfsv4-acls-update-06 5.9, and the errors of its 5.3, under
+# a number that nothing has assigned (FATTR4_ACL_CHOICE,
+# vfs.nfsv4.acl_choice_attr).  Not set: vfs.nfsv4.acl_choice turns it on.
+# See nfsv4_acl.c and nfsv4_proto.h.
+#CPPFLAGS+=	-DNFSV4_ACL_CHOICE
 
 WARNS=	3
 

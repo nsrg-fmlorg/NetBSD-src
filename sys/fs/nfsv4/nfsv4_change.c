@@ -645,7 +645,8 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 		else {
 			st = nfsv4_acl_set(c, vp, cf->cf_cred, aclcred);
 			if (st != NFS4_OK)
-				set &= ~(1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL);
+				set &= ~(1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL |
+				    1ULL << FATTR4_SACL);
 			/* After: nfsv4_xstore_apply() starts xs_did2 afresh. */
 			if (masked)
 				c->c_xs.xs_did2 |=

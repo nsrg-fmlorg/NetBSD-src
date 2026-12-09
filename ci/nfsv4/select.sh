@@ -38,7 +38,7 @@ for f in $(git diff --name-only "$base" "$head"); do
 	ci/nfsv4/aclcreate.py)		add aclcreate;;
 	ci/nfsv4/ownerrights-*.sh|ci/nfsv4/excl4[01].py|ci/nfsv4/acl-user.sh|ci/nfsv4/zfs-sha)
 					add ownerrights;;
-	ci/nfsv4/xdacl*.py|ci/nfsv4/aclraw.c|sys/kern/subr_acl_nfs4.c|sys/sys/acl.h)
+	ci/nfsv4/xdacl*.py|ci/nfsv4/draft06.py|ci/nfsv4/aclraw.c|sys/kern/subr_acl_nfs4.c|sys/sys/acl.h)
 					add ownerrights;;
 	ci/nfsv4/owner.py)		add owner;;
 	ci/nfsv4/retention.py)		add retention;;

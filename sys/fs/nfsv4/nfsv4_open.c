@@ -328,6 +328,9 @@ open_access(const struct nfsv4_compound *c, const struct nfsv4_cfh *cf,
 		if (nfsv4_retained(vp, false))
 			return NFS4ERR_ACCESS;
 		error = nfsv4_access_vp(&t, VWRITE);
+		/* Whoever may append may open to; see nfsv4_op_write(). */
+		if (error == EACCES && nfsv4_acl_supported(vp))
+			error = nfsv4_access_vp(&t, VAPPEND);
 		if (error != 0)
 			return nfsv4_errno(error);
 	}
@@ -1346,9 +1349,11 @@ nfsv4_op_write(struct nfsv4_compound *c, union nfsv4_args *a)
 	struct iovec iov;
 	struct uio uio;
 	char *buf = NULL;
+	struct vattr va;
 	uint32_t st, n, committed;
 	u_int end;
 	int error, ioflags;
+	bool append = false;
 
 	st = nfsv4_file_check(c, cf);
 	if (st != NFS4_OK)
@@ -1370,6 +1375,18 @@ nfsv4_op_write(struct nfsv4_compound *c, union nfsv4_args *a)
 	if (nfsv4_retained(vp, false))
 		return NFS4ERR_ACCESS;
 	error = nfsv4_access_vp(cf, VWRITE);
+	/*
+	 * draft-ietf-nfsv4-acls-update-06 8.3.6 and 12.3: one who holds
+	 * ACE4_APPEND_DATA and not ACE4_WRITE_DATA may write at the end of
+	 * the file and nowhere else, each WRITE judged by where it starts
+	 * (A4A_WINPOB with A4PT_ATEND, which ACL_Choice reports).  The end
+	 * is looked at below, under the lock the write is done in.
+	 */
+	if (error == EACCES && nfsv4_acl_supported(vp) &&
+	    nfsv4_access_vp(cf, VAPPEND) == 0) {
+		error = 0;
+		append = true;
+	}
 	if (error != 0)
 		return nfsv4_errno(error);
 
@@ -1410,8 +1427,23 @@ nfsv4_op_write(struct nfsv4_compound *c, union nfsv4_args *a)
 	UIO_SETUP_SYSSPACE(&uio);
 	if (n != 0) {
 		vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-		error = VOP_WRITE(vp, &uio, ioflags, cf->cf_cred);
+		if (append) {
+			error = VOP_GETATTR(vp, &va, cf->cf_cred);
+			if (error == 0 && wa->offset != va.va_size)
+				error = EACCES;
+		}
+		if (error == 0)
+			error = VOP_WRITE(vp, &uio, ioflags, cf->cf_cred);
 		VOP_UNLOCK(vp);
+	} else if (append) {
+		/* Nothing written, but asked for where it may not be. */
+		vn_lock(vp, LK_SHARED | LK_RETRY);
+		error = VOP_GETATTR(vp, &va, cf->cf_cred);
+		VOP_UNLOCK(vp);
+		if (error == 0 && wa->offset != va.va_size)
+			error = EACCES;
+		if (error != 0)
+			return nfsv4_errno(error);
 	}
 	if (buf != NULL)
 		kmem_free(buf, n);

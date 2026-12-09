@@ -221,6 +221,8 @@
 #define _PC_ACL_PATH_MAX        16
 #define _PC_ACL_NFS4            17
 #define _PC_ACL_NFS4X           18	/* ACL_TYPE_NFS4X; tentative */
+#define _PC_ACL_NFS4_CHOICE     19	/* ACL_Choice bits; tentative */
+#define _PC_ACL_NFS4_LIMIT      20	/* ACEs a set may hold; tentative */
 #endif
 
 /* configurable system variables; use as argument to sysconf(3) */

@@ -861,6 +861,23 @@ nfsv4_sysctl_xdacl_attr(SYSCTLFN_ARGS)
 	return 0;
 }
 
+/* Of the numbers this server has no attribute for; see nfsv4_proto.h. */
+static int
+nfsv4_sysctl_acl_choice_attr(SYSCTLFN_ARGS)
+{
+	struct sysctlnode node = *rnode;
+	int error, v = nfsv4_acl_choice_attr;
+
+	node.sysctl_data = &v;
+	error = sysctl_lookup(SYSCTLFN_CALL(&node));
+	if (error != 0 || newp == NULL)
+		return error;
+	if (v < FATTR4_XDACL_MIN || v > FATTR4_XDACL_MAX)
+		return EINVAL;
+	nfsv4_acl_choice_attr = v;
+	return 0;
+}
+
 /* Writing anything recalls every layout, RFC 8881 s12.5.5. */
 static int
 nfsv4_sysctl_layout_recall(SYSCTLFN_ARGS)
@@ -1113,6 +1130,14 @@ nfsv4_sysctl_init(void)
 	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
 	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "xdacl_attr", SYSCTL_DESCR("Number of the xdacl attribute, a placeholder; not to be changed while serving"),
 	    nfsv4_sysctl_xdacl_attr, 0, NULL, 0,
+	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
+	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
+	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "acl_choice", SYSCTL_DESCR("Serve the ACL_Choice attribute of a draft, and its errors"),
+	    NULL, 0, &nfsv4_acl_choice, 0,
+	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
+	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
+	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "acl_choice_attr", SYSCTL_DESCR("Number of the ACL_Choice attribute, a placeholder; not to be changed while serving"),
+	    nfsv4_sysctl_acl_choice_attr, 0, NULL, 0,
 	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
 	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
 	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "utf8only", SYSCTL_DESCR("Version 4.1 takes only UTF-8 names"),

@@ -173,6 +173,14 @@ typedef void *acl_t;
  * ACLs only.
  */
 #define	ACL_OWNER_RIGHTS	0x00000080
+/*
+ * CREATOR_OWNER@ and CREATOR_GROUP@, draft-ietf-nfsv4-acls-update-06
+ * 8.4.3 (L8018-8056): only in inherit-only entries, and replaced by the
+ * creator and its group in what is inherited.  NFSv4 ACLs only;
+ * tentative values.
+ */
+#define	ACL_CREATOR_OWNER	0x00000100
+#define	ACL_CREATOR_GROUP	0x00000200
 
 /*
  * Possible valid values for ae_entry_type field, valid only for NFSv4 ACLs.
@@ -231,6 +239,14 @@ typedef void *acl_t;
 #define	ACL_WRITE_ACL		0x00002000
 #define	ACL_WRITE_OWNER		0x00004000
 #define	ACL_SYNCHRONIZE		0x00008000
+/*
+ * ACE4_READ_EXT_ATTRS, ACE4_WRITE_EXT_ATTRS and ACE4_SACL_ACCESS of
+ * draft-ietf-nfsv4-acls-update-06 8.3.1 (L4730-4732).  Not in
+ * ACL_FULL_SET, which is what full_set has always meant; tentative.
+ */
+#define	ACL_READ_EXT_ATTRS	0x00010000
+#define	ACL_WRITE_EXT_ATTRS	0x00020000
+#define	ACL_SACL_ACCESS		0x00040000
 
 #define	ACL_FULL_SET		(ACL_READ_DATA | ACL_WRITE_DATA | \
     ACL_APPEND_DATA | ACL_READ_NAMED_ATTRS | ACL_WRITE_NAMED_ATTRS | \
@@ -247,7 +263,8 @@ typedef void *acl_t;
 #define	ACL_WRITE_SET		(ACL_WRITE_DATA | ACL_APPEND_DATA | \
     ACL_WRITE_NAMED_ATTRS | ACL_WRITE_ATTRIBUTES)
 
-#define	ACL_NFS4_PERM_BITS	ACL_FULL_SET
+#define	ACL_NFS4_PERM_BITS	(ACL_FULL_SET | ACL_READ_EXT_ATTRS | \
+    ACL_WRITE_EXT_ATTRS | ACL_SACL_ACCESS)
 
 /*
  * Possible entry_id values for acl_get_entry(3).

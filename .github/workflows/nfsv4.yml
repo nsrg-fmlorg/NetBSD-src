@@ -66,7 +66,7 @@ jobs:
         id: kernel
         with:
           path: nb/netbsd
-          key: nfsv4-kernel-${{ hashFiles('ci/nfsv4/base', 'ci/nfsv4/build.sh', 'sys/kern/vfs_lockf.c', 'sys/kern/vfs_subr.c', 'sys/kern/vfs_vnops.c', 'sys/kern/vfs_syscalls.c', 'sys/kern/sys_descrip.c', 'sys/sys/lockf.h', 'sys/sys/vnode.h', 'sys/ufs/ffs/ffs_inode.c', 'sys/ufs/ufs/ufs_lookup.c', 'sys/ufs/ufs/ufs_rename.c', 'sys/ufs/ufs/ufs_vnops.c', 'sys/fs/tmpfs/tmpfs_subr.c', 'sys/nfs/nfs_serv.c') }}
+          key: nfsv4-kernel-${{ hashFiles('ci/nfsv4/base', 'ci/nfsv4/build.sh', 'sys/kern/vfs_lockf.c', 'sys/kern/vfs_subr.c', 'sys/kern/vfs_vnops.c', 'sys/kern/vfs_syscalls.c', 'sys/kern/sys_descrip.c', 'sys/sys/lockf.h', 'sys/sys/vnode.h', 'sys/ufs/ffs/ffs_inode.c', 'sys/ufs/ufs/ufs_lookup.c', 'sys/ufs/ufs/ufs_rename.c', 'sys/ufs/ufs/ufs_vnops.c', 'sys/fs/tmpfs/tmpfs_subr.c', 'sys/nfs/nfs_serv.c', 'sys/sys/acl.h', 'sys/sys/unistd.h', 'sys/kern/subr_acl_nfs4.c') }}
       - run: sh ci/nfsv4/build.sh kernel "$PWD/nb" "$PWD/out"
       - uses: actions/cache/save@v4
         if: steps.tools.outputs.cache-hit != 'true'
@@ -77,7 +77,7 @@ jobs:
         if: steps.kernel.outputs.cache-hit != 'true'
         with:
           path: nb/netbsd
-          key: nfsv4-kernel-${{ hashFiles('ci/nfsv4/base', 'ci/nfsv4/build.sh', 'sys/kern/vfs_lockf.c', 'sys/kern/vfs_subr.c', 'sys/kern/vfs_vnops.c', 'sys/kern/vfs_syscalls.c', 'sys/kern/sys_descrip.c', 'sys/sys/lockf.h', 'sys/sys/vnode.h', 'sys/ufs/ffs/ffs_inode.c', 'sys/ufs/ufs/ufs_lookup.c', 'sys/ufs/ufs/ufs_rename.c', 'sys/ufs/ufs/ufs_vnops.c', 'sys/fs/tmpfs/tmpfs_subr.c', 'sys/nfs/nfs_serv.c') }}
+          key: nfsv4-kernel-${{ hashFiles('ci/nfsv4/base', 'ci/nfsv4/build.sh', 'sys/kern/vfs_lockf.c', 'sys/kern/vfs_subr.c', 'sys/kern/vfs_vnops.c', 'sys/kern/vfs_syscalls.c', 'sys/kern/sys_descrip.c', 'sys/sys/lockf.h', 'sys/sys/vnode.h', 'sys/ufs/ffs/ffs_inode.c', 'sys/ufs/ufs/ufs_lookup.c', 'sys/ufs/ufs/ufs_rename.c', 'sys/ufs/ufs/ufs_vnops.c', 'sys/fs/tmpfs/tmpfs_subr.c', 'sys/nfs/nfs_serv.c', 'sys/sys/acl.h', 'sys/sys/unistd.h', 'sys/kern/subr_acl_nfs4.c') }}
       - run: sh ci/nfsv4/build.sh modules "$PWD/nb" "$PWD/out"
       # ZFS failing must not keep FFS and tmpfs from being measured.
       - continue-on-error: true
@@ -333,6 +333,15 @@ jobs:
         run: |
           scp ci/nfsv4/ownerrights-local.sh netbsd:/var/tmp/nfsv4/
           ssh netbsd 'sh /var/tmp/nfsv4/ownerrights-local.sh' 2>&1 | tee out/ownerrights-local.txt || true
+      - name: What is left of draft-ietf-nfsv4-acls-update-06, and ACL_Choice
+        id: or_d6
+        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          cp ci/nfsv4/draft06.py "$HOME/pynfs/nfs4.1/"
+          (cd "$HOME/pynfs/nfs4.1" && timeout 600 python3 ./draft06.py /tank) 2>&1 | tee out/ownerrights-draft06.txt
+          grep -q '^failures: 0$' out/ownerrights-draft06.txt
       - name: The SETATTR after an exclusive create, RFC 8881 s6.4.3
         id: or_excl
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
@@ -461,8 +470,8 @@ jobs:
       - name: The OWNER_RIGHTS@ steps must have finished
         if: always() && ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
         run: |
-          echo "linux=${{ steps.or_linux.outcome }} local=${{ steps.or_local.outcome }} excl=${{ steps.or_excl.outcome }} freebsd=${{ steps.or_fbsd.outcome }}"
-          for o in "${{ steps.or_linux.outcome }}" "${{ steps.or_local.outcome }}" "${{ steps.or_excl.outcome }}" "${{ steps.or_fbsd.outcome }}"; do
+          echo "linux=${{ steps.or_linux.outcome }} local=${{ steps.or_local.outcome }} draft06=${{ steps.or_d6.outcome }} excl=${{ steps.or_excl.outcome }} freebsd=${{ steps.or_fbsd.outcome }}"
+          for o in "${{ steps.or_linux.outcome }}" "${{ steps.or_local.outcome }}" "${{ steps.or_d6.outcome }}" "${{ steps.or_excl.outcome }}" "${{ steps.or_fbsd.outcome }}"; do
             [ "$o" = success ] || exit 1
           done
       - name: The Linux client must have had no failures

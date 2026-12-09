@@ -88,7 +88,7 @@ static const uint64_t attr_supported =
 /* Of those, the ones that version 4.0 has no number for. */
 static const uint64_t attr_v41 =
     BIT(FATTR4_CHANGE_POLICY) | BIT(FATTR4_FS_STATUS) | BIT(FATTR4_DACL) |
-    BIT(FATTR4_FS_LAYOUT_TYPE) | BIT(FATTR4_LAYOUT_HINT);
+    BIT(FATTR4_SACL) | BIT(FATTR4_FS_LAYOUT_TYPE) | BIT(FATTR4_LAYOUT_HINT);
 
 /* RFC 8881 s5.12, of pNFS, while it is on; layout_hint is W only. */
 static const uint64_t attr_pnfs =
@@ -165,8 +165,9 @@ attr_supported_full(struct vnode *vp)
 		return m;
 	if (nfsv4_xstore_ok(vp)) {
 		m |= attr_stored;
+		/* nfsv4_dacl_supported(); the sacl goes with the dacl. */
 		if (nfsv4_acl_supported(vp))
-			m |= BIT(FATTR4_DACL);		/* nfsv4_dacl_supported() */
+			m |= BIT(FATTR4_DACL) | BIT(FATTR4_SACL);
 	}
 	if (vfs_quotactl_stat(vp->v_mount, &qs) == 0)
 		m |= attr_quota;
@@ -250,6 +251,9 @@ attr_w2_supported(struct vnode *vp)
 	/* The xdacl, of no RFC; see nfsv4_proto.h. */
 	if (nfsv4_xdacl_supported(vp))
 		m |= nfsv4_xdacl_w2();
+	/* ACL_Choice, a draft's; see nfsv4_proto.h. */
+	if (nfsv4_choice_supported(vp))
+		m |= nfsv4_choice_w2();
 	return vp != NULL && nfsv4_xstore_ok(vp) ? m | W2_RETENTION : m;
 }
 
@@ -261,7 +265,8 @@ attr_more(const struct nfsv4_bitmap *bm, uint32_t minor)
 
 	w2 = bm->bm_n > 2 ? bm->bm_w[2] : 0;
 	if (minor != 0)
-		w2 &= ~(W2_ALL | W2_RETENTION | W2_PNFS | nfsv4_xdacl_w2());
+		w2 &= ~(W2_ALL | W2_RETENTION | W2_PNFS | nfsv4_xdacl_w2() |
+		    nfsv4_choice_w2());
 	return bm->bm_more || w2 != 0;
 }
 
@@ -750,7 +755,7 @@ nfsv4_attr_fill(struct nfsv4_compound *c, const struct nfsv4_cfh *cf,
 	struct vattr va;
 	struct timespec boot;
 	uint64_t m, out, id, maxsize, sup;
-	uint32_t st, w2, xd;
+	uint32_t st, w2, xd, ch;
 	u_int n;
 	bool ok;
 	XDR x;
@@ -758,7 +763,8 @@ nfsv4_attr_fill(struct nfsv4_compound *c, const struct nfsv4_cfh *cf,
 
 	sup = attr_supported_by(vp);
 	if ((attr_mask(want) & (BIT(FATTR4_SUPPORTED_ATTRS) | attr_stored |
-	    attr_quota | BIT(FATTR4_DACL))) != 0 && cf->cf_attr == 0)
+	    attr_quota | BIT(FATTR4_DACL) | BIT(FATTR4_SACL))) != 0 &&
+	    cf->cf_attr == 0)
 		sup = attr_supported_full(vp);
 	if (c->c_minor == 0)
 		sup &= ~attr_v41;
@@ -844,6 +850,26 @@ nfsv4_attr_fill(struct nfsv4_compound *c, const struct nfsv4_cfh *cf,
 		}
 		xd = nfsv4_xdacl_w2();
 	}
+	/* ACL_Choice, of the third word too; nothing to fetch for it. */
+	ch = 0;
+	if (rderr == NFS4_OK && c->c_minor != 0 && want->bm_n > 2 &&
+	    cf->cf_ref == NULL && cf->cf_attr == 0 &&
+	    (want->bm_w[2] & nfsv4_choice_w2()) != 0 &&
+	    nfsv4_choice_supported(vp))
+		ch = nfsv4_choice_w2();
+	/* draft-ietf-nfsv4-acls-update-06 8.3.1: who may read the sacl. */
+	if ((m & BIT(FATTR4_SACL)) != 0) {
+		st = nfsv4_sacl_access(vp, cf->cf_cred, false);
+		if (st != NFS4_OK) {
+			if (sb != NULL)
+				kmem_free(sb, sizeof(*sb));
+			if (acl != NULL)
+				acl_free(acl);
+			if (xacl != NULL)
+				acl_free(xacl);
+			return st;
+		}
+	}
 
 	xdrmem_create(&x, buf, max, XDR_ENCODE);
 	ok = true;
@@ -868,6 +894,9 @@ nfsv4_attr_fill(struct nfsv4_compound *c, const struct nfsv4_cfh *cf,
 			break;
 		case FATTR4_DACL:
 			ok = nfsv4_dacl_put(&x, acl, nfsv4_dacl_flags(vp));
+			break;
+		case FATTR4_SACL:
+			ok = nfsv4_sacl_put(&x);
 			break;
 		case FATTR4_ACLSUPPORT:
 			/* s6.2.1.2 */
@@ -1126,10 +1155,35 @@ nfsv4_attr_fill(struct nfsv4_compound *c, const struct nfsv4_cfh *cf,
 		ok = attr_u32(&x, nfsv4_utf8_only ?
 		    FSCHARSET_CAP4_ALLOWS_ONLY_UTF8 :
 		    FSCHARSET_CAP4_CONTAINS_NON_UTF8);
-	/* The xdacl, past all the numbers above (FATTR4_XDACL_MIN). */
+	/*
+	 * The xdacl and ACL_Choice, past all the numbers above
+	 * (FATTR4_XDACL_MIN), in the order of their numbers.
+	 */
+	if (ok && ch != 0 && (xd == 0 || ch < xd)) {
+		w2 |= ch;
+		ok = nfsv4_choice_put(&x, vp);
+	}
 	if (ok && xd != 0) {
 		w2 |= xd;
 		ok = nfsv4_dacl_put(&x, xacl, nfsv4_dacl_flags(vp));
+	}
+	if (ok && ch != 0 && xd != 0 && ch > xd) {
+		w2 |= ch;
+		ok = nfsv4_choice_put(&x, vp);
+	}
+	/*
+	 * An ACL too long for a reply, where ACL_Choice says how long one
+	 * can be: draft-ietf-nfsv4-acls-update-06 5.3 (L1690-1701).
+	 */
+	if (!ok && (acl != NULL || xacl != NULL) &&
+	    c->c_minor != 0 && nfsv4_choice_supported(vp)) {
+		if (sb != NULL)
+			kmem_free(sb, sizeof(*sb));
+		if (acl != NULL)
+			acl_free(acl);
+		if (xacl != NULL)
+			acl_free(xacl);
+		return NFS4ERR_ACLFT_TOOBIG;
 	}
 
 	if (sb != NULL)
@@ -1313,8 +1367,8 @@ static const uint64_t attr_settable =
     BIT(FATTR4_SIZE) | BIT(FATTR4_ACL) | BIT(FATTR4_MODE) |
     BIT(FATTR4_OWNER) | BIT(FATTR4_OWNER_GROUP) |
     BIT(FATTR4_TIME_ACCESS_SET) | BIT(FATTR4_TIME_CREATE) |
-    BIT(FATTR4_TIME_MODIFY_SET) | BIT(FATTR4_DACL) | attr_stored |
-    BIT(FATTR4_LAYOUT_HINT);
+    BIT(FATTR4_TIME_MODIFY_SET) | BIT(FATTR4_DACL) | BIT(FATTR4_SACL) |
+    attr_stored | BIT(FATTR4_LAYOUT_HINT);
 
 /*
  * Read the fattr4 in the arguments into va, and the mask of what was
@@ -1329,8 +1383,9 @@ nfsv4_attr_parse(struct nfsv4_compound *c, const struct nfsv4_fattr *fa,
 {
 	XDR *x = c->c_ax;
 	uint64_t m = attr_mask(&fa->fa_mask);
-	uint32_t st, v, id, w2, xd;
+	uint32_t st, v, id, w2, xd, ch;
 	u_int n, end;
+	bool choice;
 
 	vattr_null(va);
 	*setp = 0;
@@ -1342,17 +1397,29 @@ nfsv4_attr_parse(struct nfsv4_compound *c, const struct nfsv4_fattr *fa,
 	c->c_xs.xs_set2 = 0;
 	c->c_xs.xs_dacl = false;
 	c->c_xs.xs_xdacl = false;
+	c->c_xs.xs_sacl = false;
 	c->c_xs.xs_masked = false;
 	c->c_xs.xs_did2 = 0;
 	w2 = c->c_minor != 0 && fa->fa_mask.bm_n > 2 ? fa->fa_mask.bm_w[2] : 0;
 	xd = w2 & nfsv4_xdacl_w2();
+	ch = w2 & nfsv4_choice_w2();
+	/* draft-ietf-nfsv4-acls-update-06 5.3 (L1648) */
+	choice = c->c_minor != 0 && nfsv4_choice_supported(c->c_cur.cf_vp);
+	c->c_xs.xs_choice = choice;
+	/*
+	 * ACL_Choice is read only (L1720), where it is had; RFC 8881 s5.5
+	 * for such an attribute.
+	 */
+	if (ch != 0 && !nfsv4_choice_supported(c->c_cur.cf_vp))
+		return NFS4ERR_ATTRNOTSUPP;
 	/* RFC 8881 s5.5: it is known, and get-only. */
 	if (!attr_more(&fa->fa_mask, c->c_minor) &&
 	    (w2 & ~(W2_SETONLY | W2_HOLD | W2_MODEMASK | xd)) != 0)
 		return NFS4ERR_INVAL;
 	if (attr_more(&fa->fa_mask, c->c_minor) ||
 	    (m & ~(attr_supported | attr_stored | attr_quota |
-	    BIT(FATTR4_DACL) | (nfsv4_pnfs_on() ? attr_pnfs : 0))) != 0)
+	    BIT(FATTR4_DACL) | BIT(FATTR4_SACL) |
+	    (nfsv4_pnfs_on() ? attr_pnfs : 0))) != 0)
 		return NFS4ERR_ATTRNOTSUPP;
 	/* s5.12: none of them in 4.0. */
 	if (c->c_minor == 0 && (m & attr_pnfs) != 0)
@@ -1363,6 +1430,11 @@ nfsv4_attr_parse(struct nfsv4_compound *c, const struct nfsv4_fattr *fa,
 	 */
 	if ((m & BIT(FATTR4_DACL)) != 0 && (c->c_minor == 0 ||
 	    (m & BIT(FATTR4_ACL)) != 0 ||
+	    !nfsv4_dacl_supported(c->c_cur.cf_vp)))
+		return NFS4ERR_ATTRNOTSUPP;
+	/* The same of the sacl, s6.2.3, with the acl or the xdacl. */
+	if ((m & BIT(FATTR4_SACL)) != 0 && (c->c_minor == 0 ||
+	    (m & BIT(FATTR4_ACL)) != 0 || xd != 0 ||
 	    !nfsv4_dacl_supported(c->c_cur.cf_vp)))
 		return NFS4ERR_ATTRNOTSUPP;
 	/*
@@ -1401,7 +1473,7 @@ nfsv4_attr_parse(struct nfsv4_compound *c, const struct nfsv4_fattr *fa,
 			break;
 		case FATTR4_ACL:
 			st = nfsv4_acl_parse(x, c->c_rq->rq_flavor,
-			    &c->c_setacl);
+			    &c->c_setacl, choice);
 			break;
 		case FATTR4_LAYOUT_HINT:
 			/*
@@ -1423,9 +1495,14 @@ nfsv4_attr_parse(struct nfsv4_compound *c, const struct nfsv4_fattr *fa,
 			break;
 		case FATTR4_DACL:
 			st = nfsv4_dacl_parse(x, c->c_rq->rq_flavor,
-			    &c->c_setacl, &c->c_xs.xs_daclflags, false);
+			    &c->c_setacl, &c->c_xs.xs_daclflags, false, choice);
 			if (st == NFS4_OK)
 				c->c_xs.xs_dacl = true;
+			break;
+		case FATTR4_SACL:
+			st = nfsv4_sacl_parse(x, choice);
+			if (st == NFS4_OK)
+				c->c_xs.xs_sacl = true;
 			break;
 		case FATTR4_ARCHIVE:
 		case FATTR4_HIDDEN:
@@ -1514,7 +1591,7 @@ nfsv4_attr_parse(struct nfsv4_compound *c, const struct nfsv4_fattr *fa,
 	/* The xdacl, an nfsacl41 as the dacl is, last by its number. */
 	if (st == NFS4_OK && xd != 0) {
 		st = nfsv4_dacl_parse(x, c->c_rq->rq_flavor, &c->c_setacl,
-		    &c->c_xs.xs_daclflags, true);
+		    &c->c_xs.xs_daclflags, true, choice);
 		if (st == NFS4_OK)
 			c->c_xs.xs_dacl = c->c_xs.xs_xdacl = true;
 	}
