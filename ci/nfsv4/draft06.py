@@ -6,8 +6,9 @@ and the draft's sections.
 
 From pynfs's nfs4.1 directory, with "ssh netbsd" reaching the server:
     draft06.py POOL
-POOL is a ZFS pool (as /tank) with the dataset x (aclmode=passthrough) of
-in-vm.sh; the datasets d6d (discard) and d6f (full) are made here.  Every
+POOL is a ZFS pool (as /tank) with the datasets x (aclmode=passthrough) and
+d (discard) of in-vm.sh, both exported; d is set to aclmode=full for a
+while here, and set back.  Every
 line is a check; the exit status is the number that failed.
 """
 import os, subprocess, sys
@@ -179,7 +180,10 @@ def hasbit(bm, n):
         (len(bm) > n // 32 and (bm[n // 32] >> (n % 32)) & 1)
 
 base = path('d6-%s' % stamp.decode())
-srv('zfs create -o aclmode=discard %s/d6d; zfs create -o aclmode=full -o aclinherit=passthrough %s/d6f; chmod 1777 /%s/d6d /%s/d6f' % ((POOL,) * 4))
+def aclmode(m):
+    rc, out = srv('LD_LIBRARY_PATH=/lib zfs set aclmode=%s %s/d' % (m, POOL))
+    if rc != 0:
+        print('FAILED zfs set aclmode=%s: %s' % (m, out))
 srv('sysctl -w vfs.nfsv4.xdacl=1; sysctl -w vfs.generic.acl_nfs4_extwho=0')
 B = mkdir(base)
 t('a directory to work in', isinstance(B, bytes), True)
@@ -236,9 +240,11 @@ if v is not None:
     t('VERIFY with its own value', r.status, NFS4_OK)
     r = root.compound([op.putfh(F), op.nverify({CHOICE: v})])
     t('NVERIFY with its own value', r.status, NFS4ERR_SAME)
-for ds, k in (('d6d', 'SMJUST3'), ('d6f', 'SMFULL')):
-    v = get(root, fh_of(path(ds)), CHOICE)
-    t('aca_bits %s on %s' % (k, ds), v and (v[0][0] >> BN[k]) & 1, 1)
+for m, k in (('discard', 'SMJUST3'), ('full', 'SMFULL')):
+    aclmode(m)
+    v = get(root, fh_of(path('d')), CHOICE)
+    t('aca_bits %s on aclmode=%s' % (k, m), v and (v[0][0] >> BN[k]) & 1, 1)
+aclmode('discard')
 sysctl('vfs.zfs.acl_delete_old', 1)
 v = get(root, F, CHOICE)
 t('aca_bits SVTXOLD with vfs.zfs.acl_delete_old=1',
@@ -254,8 +260,8 @@ t('as 93, with the xdacl after it', isinstance(v, dict) and
   sorted(v) == [93, XDACL], True)
 sysctl('vfs.nfsv4.acl_choice_attr', 94)
 numbers(CHOICE, XDACL)
-v = get(root, fh_of(path()), CHOICE)
-t('on the pool root as well', v is not None, True)
+v = get(root, fh_of(path('d')), CHOICE)
+t('on another file system as well', v is not None, True)
 
 print('=== C2: the errors of 5.3, only with ACL_Choice')
 def many(n):
@@ -324,8 +330,7 @@ t('nobody named: m2 without WRITE_ACL sets it',
   put(m2, F, {FATTR4_SACL: nfsacl41(0, [])}), NFS4ERR_ACCESS)
 
 print('=== R4: the ACEs a mode makes (6.3)')
-D = fh_of(path('d6d'))
-F = mkfile(path('d6d', 'r4-%s' % stamp.decode()), 0o644)
+F = mkfile(path('d', 'r4-%s' % stamp.decode()), 0o644)
 chmod(F, 0o644)
 a = get(root, F, FATTR4_ACL)
 t('READ_EXT_ATTRS with read', sorted(e.who for e in a if e.type == ALLOW and
@@ -500,7 +505,8 @@ for old in (0, 1):
 sysctl('vfs.zfs.acl_mode_old', 0)
 
 print('=== R18: aclmode=full (10.7.1)')
-D = mkdir(path('d6f', 'r18-%s' % stamp.decode()), 0o777)
+aclmode('full')
+D = mkdir(path('d', 'r18-%s' % stamp.decode()), 0o777)
 given = [ace(b'2001', RW), ace(b'2002', RW, FD), ace(b'2003', RD, FD | IO),
          ace(b'CREATOR_OWNER@', RD, FD | IO),
          ace(b'OWNER_RIGHTS@', ACE4_READ_DATA | ACE4_EXECUTE),
@@ -523,6 +529,7 @@ t('the mode', oct(mode(D)), oct(0o750))
 t('the old GROUP@ RW is gone', [e for e in a if e.who == b'GROUP@' and
   e.type == ALLOW and not e.flag & IO and e.access_mask & ACE4_WRITE_DATA],
   [])
+aclmode('discard')
 
 print('=== R20: OWNER_RIGHTS@ through a chmod (10.7.1, L9091)')
 for old in (0, 1):
