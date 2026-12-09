@@ -208,13 +208,17 @@ def old_mouths(d, a, b):
                 t('%s: %s, SETATTR' % (w, what), st, NFS4_OK)
                 t('%s: %s, the ACL afterwards %s' % (w, what, show(v)), keys(v),
                   keys(N if b else keep(S, N)))
-            # 3. an ACL of no ACEs; ZFS takes none from anyone (EINVAL)
+            # 3. an ACL of no ACEs, which takes the ACL away and leaves
+            # the mode's (draft-ietf-nfsv4-acls-update-06 5.2); what the
+            # attribute does not show stays, as for any ACL set through it
             store(fh, S)
             st = put(root, fh, attr, [])
             v = truth(fh)
-            t('%s: an ACL of no ACEs, SETATTR' % w, st, NFS4ERR_ATTRNOTSUPP)
+            t('%s: an ACL of no ACEs, SETATTR' % w, st, NFS4_OK)
             t('%s: an ACL of no ACEs, the ACL afterwards %s' % (w, show(v)),
-              keys(v), keys(S))
+              [e.who for e in v if e.who not in
+               (b'OWNER@', b'GROUP@', b'EVERYONE@')],
+              [] if b else [e.who for e in S if ext(e)])
             # 4. a client that drops the who it does not know (Samba's way)
             store(fh, S)
             g = get(root, fh, attr)
