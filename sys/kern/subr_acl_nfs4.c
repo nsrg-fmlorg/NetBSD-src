@@ -675,13 +675,16 @@ SYSCTL_SETUP(sysctl_vfs_acl_nfs4_setup, "sysctl vfs.generic.acl_nfs4_extwho")
 /*
  * Is the who of this entry a special identifier that is not in the list
  * of RFC 8881 6.2.1.5?  Of those, struct acl has a tag for OWNER@, GROUP@
- * and EVERYONE@; the only one from elsewhere so far is ACL_OWNER_RIGHTS.
+ * and EVERYONE@; those from elsewhere are OWNER_RIGHTS@, CREATOR_OWNER@
+ * and CREATOR_GROUP@ of draft-ietf-nfsv4-acls-update-06 8.4.3.
  */
 bool
 acl_nfs4_is_extwho(const struct acl_entry *entry)
 {
 
-	return entry->ae_tag == ACL_OWNER_RIGHTS;
+	return entry->ae_tag == ACL_OWNER_RIGHTS ||
+	    entry->ae_tag == ACL_CREATOR_OWNER ||
+	    entry->ae_tag == ACL_CREATOR_GROUP;
 }
 
 bool
