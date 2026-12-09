@@ -218,7 +218,7 @@ def old_mouths(d, a, b):
             t('%s: an ACL of no ACEs, the ACL afterwards %s' % (w, show(v)),
               [e.who for e in v if e.who not in
                (b'OWNER@', b'GROUP@', b'EVERYONE@')],
-              [] if b else [e.who for e in S if ext(e)])
+              [[] if b else [e.who for e in S if ext(e)]])
             # 4. a client that drops the who it does not know (Samba's way)
             store(fh, S)
             g = get(root, fh, attr)
