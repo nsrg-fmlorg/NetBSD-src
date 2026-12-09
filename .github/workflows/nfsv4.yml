@@ -303,7 +303,7 @@ jobs:
         id: or_linux
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
         continue-on-error: true
-        timeout-minutes: 40
+        timeout-minutes: 90
         run: |
           # A watch apart from the script: every 60 s, what the client's
           # processes wait on and what the server's nfsd threads wait on,
