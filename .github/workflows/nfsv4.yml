@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 200
+          fetch-depth: 400
       - run: sh ci/nfsv4/apt-mirror.sh
       - id: select
         run: |
