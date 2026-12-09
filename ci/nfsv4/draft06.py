@@ -32,6 +32,9 @@ ACE4_SACL_ACCESS = 0x00800000
 ACE4_WRITE_RETENTION = 0x00000200
 ERR = {10195: 'NFS4ERR_ACLST_POORFIT', 10196: 'NFS4ERR_ACLST_NOFIT',
        10197: 'NFS4ERR_ACLST_TOOBIG', 10198: 'NFS4ERR_ACLFT_TOOBIG'}
+# pynfs refuses a status it has no name for.
+import xdrdef.nfs4_pack
+xdrdef.nfs4_pack.NFS4Unpacker.unpack_nfsstat4 = lambda self: self.unpack_int()
 BN = dict(SEPFWX=1, MBCA=7, SMJUST3=8, SMOLD=9, SMFULL=10, AUTHWHO=12,
           INHFULL=14, RVINV=16, OTHWHO=17, SVTX=18, SVTXOLD=19, CRWHO=20,
           ORIGHTSWHO=21)
@@ -234,10 +237,10 @@ if v is not None:
               ACE4_READ_EXT_ATTRS | ACE4_WRITE_EXT_ATTRS | ACE4_SACL_ACCESS)
         t('ODDMB not returned', items[1], (0, 0))
         t('STOREUA not returned', items[2], (0, 0))
-        t('TSUPP ALLOW and DENY', words(pool, items[3]), [3])
-        t('WINSA A4A_WINPOB, A4PT_ATEND', words(pool, items[4]), [3, 0])
+        t('TSUPP ALLOW and DENY', words(pool, items[3]), [[3]])
+        t('WINSA A4A_WINPOB, A4PT_ATEND', words(pool, items[4]), [[3, 0]])
         t('ASLIM', words(pool, items[5]),
-          [124, 124, 2 + 254 * 36, 0, 0, 0, 124, 124, 2 + 254 * 36, 0])
+          [[124, 124, 2 + 254 * 36, 0, 0, 0, 124, 124, 2 + 254 * 36, 0]])
     t('SETATTR of a read-only attribute', put(root, F, {CHOICE: v}),
       NFS4ERR_INVAL)
     r = root.compound([op.putfh(F), op.verify({CHOICE: v})])
