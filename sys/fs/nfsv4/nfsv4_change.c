@@ -633,8 +633,8 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 		}
 	}
 	if (st == NFS4_OK) {
-		if ((set & ~(1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL)) != 0 ||
-		    masked) {
+		if ((set & ~(1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL |
+		    1ULL << FATTR4_SACL)) != 0 || masked) {
 			vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
 			error = VOP_SETATTR(vp, &va, cf->cf_cred);
 			VOP_UNLOCK(vp);
@@ -645,7 +645,8 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 		else {
 			st = nfsv4_acl_set(c, vp, cf->cf_cred, aclcred);
 			if (st != NFS4_OK)
-				set &= ~(1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL);
+				set &= ~(1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL |
+				    1ULL << FATTR4_SACL);
 			/* After: nfsv4_xstore_apply() starts xs_did2 afresh. */
 			if (masked)
 				c->c_xs.xs_did2 |=

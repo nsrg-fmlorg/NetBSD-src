@@ -166,6 +166,16 @@
 #define	NFS4ERR_UNKNOWN_LAYOUTTYPE	10062
 #define	NFS4ERR_PNFS_NO_LAYOUT	10080
 #define	NFS4ERR_RETURNCONFLICT	10086
+/*
+ * draft-ietf-nfsv4-acls-update-06 5.3 (L1660-1663) has 10095 to 10098,
+ * which RFC 8276 (10095, 10096) and draft-haynes-nfsv4-flexfiles-v2
+ * (10097 on) already use; placeholders, 100 past the draft's.  Only
+ * where ACL_Choice is returned (L1648, MUST NOT otherwise).
+ */
+#define	NFS4ERR_ACLST_POORFIT	10195
+#define	NFS4ERR_ACLST_NOFIT	10196
+#define	NFS4ERR_ACLST_TOOBIG	10197
+#define	NFS4ERR_ACLFT_TOOBIG	10198
 
 /* RFC 7531 s2, enum nfs_opnum4; RFC 7530 s14.4 */
 #define	NFSV4_OP_ACCESS		3
@@ -304,6 +314,7 @@
 #define	FATTR4_TIME_MODIFY_SET	54
 #define	FATTR4_MOUNTED_ON_FILEID	55
 #define	FATTR4_DACL		58	/* RFC 8881 s6.2.2, Table 5 */
+#define	FATTR4_SACL		59	/* RFC 8881 s6.2.3, Table 5 */
 #define	FATTR4_CHANGE_POLICY	60	/* RFC 8881 s5.8.2.5 */
 #define	FATTR4_FS_STATUS	61	/* RFC 8881 s11.18 */
 #define	FATTR4_FS_LAYOUT_TYPE	62	/* RFC 8881 s5.12, Table 5 */
@@ -349,6 +360,54 @@
 #endif
 #define	FATTR4_XDACL_MIN	77	/* past what this server has */
 #define	FATTR4_XDACL_MAX	95	/* the last of three words */
+/*
+ * ACL_Choice, draft-ietf-nfsv4-acls-update-06 5.9.1 (L2357-2372).  The
+ * draft's 89 is taken by acl_trueform of draft-ietf-nfsv4-posix-acls,
+ * so this is a placeholder too, what vfs.nfsv4.acl_choice_attr starts as;
+ * nothing is sent or taken under it unless vfs.nfsv4.acl_choice is set.
+ * Read only (L1720); 4.1 on (L3884).  See nfsv4_acl.c.
+ */
+#ifndef FATTR4_ACL_CHOICE
+#define	FATTR4_ACL_CHOICE	94
+#endif
+/* acc4bitnums, 5.9.2 (L2414-2437) */
+#define	ACC4BN_NEINGM		0
+#define	ACC4BN_SEPFWX		1
+#define	ACC4BN_SEPAFD		2
+#define	ACC4BN_SEPDE		3
+#define	ACC4BN_RNASDI		4
+#define	ACC4BN_NAD		5
+#define	ACC4BN_NADMOD		6
+#define	ACC4BN_MBCA		7
+#define	ACC4BN_SMJUST3		8
+#define	ACC4BN_SMOLD		9
+#define	ACC4BN_SMFULL		10
+#define	ACC4BN_3MASKB		11
+#define	ACC4BN_AUTHWHO		12
+#define	ACC4BN_IN1BIT		13
+#define	ACC4BN_INHFULL		14
+#define	ACC4BN_INHAUTO		15
+#define	ACC4BN_RVINV		16
+#define	ACC4BN_OTHWHO		17
+#define	ACC4BN_SVTX		18
+#define	ACC4BN_SVTXOLD		19
+#define	ACC4BN_CRWHO		20
+#define	ACC4BN_ORIGHTSWHO	21
+/* acc4dinums, 5.9.3 (L2759-2766) */
+#define	ACC4IN_INFMB		0
+#define	ACC4IN_ODDMB		1
+#define	ACC4IN_STOREUA		2
+#define	ACC4IN_TSUPP		3
+#define	ACC4IN_WINSA		4
+#define	ACC4IN_ASLIM		5
+#define	ACC4IN_COUNT		6
+/*
+ * acc4_app and acc4_ptype, 12.3 (L9655-9666); the draft's A44_WINPOB is
+ * read as a slip for A4A_WINPOB, the name its union uses.
+ */
+#define	A4A_NONE		0
+#define	A4A_WINPOB		3
+#define	A4PT_ATEND		0
 
 /* RFC 8881 s14.4 */
 #define	FSCHARSET_CAP4_CONTAINS_NON_UTF8	0x1
@@ -410,6 +469,12 @@
 #define	ACE4_WRITE_ACL		0x00040000
 #define	ACE4_WRITE_OWNER	0x00080000
 #define	ACE4_SYNCHRONIZE	0x00100000
+/* draft-ietf-nfsv4-acls-update-06 8.3.1 (L4722-4723, L4730-4732) */
+#define	ACE4_WRITE_RETENTION	0x00000200
+#define	ACE4_WRITE_RETENTION_HOLD 0x00000400
+#define	ACE4_READ_EXT_ATTRS	0x00200000
+#define	ACE4_WRITE_EXT_ATTRS	0x00400000
+#define	ACE4_SACL_ACCESS	0x00800000
 #define	ACE4_GENERIC_READ	0x00120081
 #define	ACE4_GENERIC_WRITE	0x00160106
 #define	ACE4_GENERIC_EXECUTE	0x001200A0

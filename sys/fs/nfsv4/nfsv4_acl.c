@@ -81,6 +81,16 @@ static const struct {
 	{ ACE4_WRITE_ACL,		ACL_WRITE_ACL },
 	{ ACE4_WRITE_OWNER,		ACL_WRITE_OWNER },
 	{ ACE4_SYNCHRONIZE,		ACL_SYNCHRONIZE },
+	/*
+	 * draft-ietf-nfsv4-acls-update-06 8.3.1 (L4730-4732).  The file
+	 * system stores them (ZFS: under the pool feature of OWNER_RIGHTS@)
+	 * and uses them for extended attributes and the sacl.
+	 * ACE4_WRITE_RETENTION and _HOLD are not here, so an ACE naming
+	 * them is NFS4ERR_ATTRNOTSUPP, as one naming any unknown bit.
+	 */
+	{ ACE4_READ_EXT_ATTRS,		ACL_READ_EXT_ATTRS },
+	{ ACE4_WRITE_EXT_ATTRS,		ACL_WRITE_EXT_ATTRS },
+	{ ACE4_SACL_ACCESS,		ACL_SACL_ACCESS },
 };
 
 /* s6.2.1.4.  ACE4_IDENTIFIER_GROUP is in ae_tag, ACL_ENTRY_INHERITED is v4.1. */
@@ -109,6 +119,9 @@ static const struct {
 	{ "GROUP@",	ACL_GROUP_OBJ },
 	{ "EVERYONE@",	ACL_EVERYONE },
 	{ "OWNER_RIGHTS@", ACL_OWNER_RIGHTS },
+	/* 8.4.3 (L8018-8056); in inherit-only ACEs only. */
+	{ "CREATOR_OWNER@", ACL_CREATOR_OWNER },
+	{ "CREATOR_GROUP@", ACL_CREATOR_GROUP },
 };
 
 /*
@@ -184,6 +197,186 @@ nfsv4_xdacl_supported(struct vnode *vp)
 	error = VOP_PATHCONF(vp, _PC_ACL_NFS4X, &v);
 	VOP_UNLOCK(vp);
 	return error == 0 && v > 0;
+}
+
+/*
+ * vfs.nfsv4.acl_choice, from the option NFSV4_ACL_CHOICE (see the
+ * module's Makefile), and vfs.nfsv4.acl_choice_attr: the ACL_Choice
+ * attribute of draft-ietf-nfsv4-acls-update-06 5.9, which is a draft's,
+ * and whose number nothing has assigned (see nfsv4_proto.h).  Off unless
+ * asked for, and the number then means nothing here.  On, it is had of
+ * 4.1 on (L3884) where there are ACLs, and with it the errors of 5.3
+ * (L1648: not otherwise).
+ */
+#ifdef NFSV4_ACL_CHOICE
+int nfsv4_acl_choice = 1;
+#else
+int nfsv4_acl_choice = 0;
+#endif
+int nfsv4_acl_choice_attr = FATTR4_ACL_CHOICE;
+
+/* Its bit in the third word of a bitmap4, or none. */
+uint32_t
+nfsv4_choice_w2(void)
+{
+	int n = nfsv4_acl_choice_attr;
+
+	if (nfsv4_acl_choice == 0 || n < FATTR4_XDACL_MIN ||
+	    n > FATTR4_XDACL_MAX)
+		return 0;
+	/* Not on the number the xdacl is served as. */
+	if (nfsv4_xdacl_w2() == 1U << (n - 64))
+		return 0;
+	return 1U << (n - 64);
+}
+
+bool
+nfsv4_choice_supported(struct vnode *vp)
+{
+
+	return nfsv4_choice_w2() != 0 && nfsv4_acl_supported(vp);
+}
+
+/* What the file system says, by pathconf; dflt where it says nothing. */
+static register_t
+acl_pathconf(struct vnode *vp, int name, register_t dflt)
+{
+	register_t v;
+	int error;
+
+	vn_lock(vp, LK_SHARED | LK_RETRY);
+	error = VOP_PATHCONF(vp, name, &v);
+	VOP_UNLOCK(vp);
+	return error == 0 ? v : dflt;
+}
+
+/*
+ * The ACEs that a set of the acl or the dacl is sure to be able to
+ * store, 12.4's limit guarantee, which is also its routine limit here:
+ * nothing past it is tried in the hope that it fits.
+ */
+static uint32_t
+acl_limit(struct vnode *vp)
+{
+	register_t v;
+
+	v = acl_pathconf(vp, _PC_ACL_NFS4_LIMIT, ACL_MAX_ENTRIES);
+	return v > 0 && v <= ACL_MAX_ENTRIES ? (uint32_t)v : ACL_MAX_ENTRIES;
+}
+
+/* The mask bits taken (acl_masks[]), for a directory or not, 8.3.15. */
+#define	CHOICE_VALID	(ACE4_READ_DATA | ACE4_WRITE_DATA | \
+    ACE4_APPEND_DATA | ACE4_READ_NAMED_ATTRS | ACE4_WRITE_NAMED_ATTRS | \
+    ACE4_EXECUTE | ACE4_READ_ATTRIBUTES | ACE4_WRITE_ATTRIBUTES | \
+    ACE4_DELETE | ACE4_READ_ACL | ACE4_WRITE_ACL | ACE4_WRITE_OWNER | \
+    ACE4_SYNCHRONIZE | ACE4_READ_EXT_ATTRS | ACE4_WRITE_EXT_ATTRS | \
+    ACE4_SACL_ACCESS)
+
+/*
+ * fattr4_ACL_Choice, 5.9.1 (L2360-2371): aca_bits, aca_ditems indexed by
+ * acc4dinums (5.9.3), aca_dpool that they point into.  acd_offset and
+ * acd_length count bytes from the start of aca_dpool, which the draft
+ * does not say; every item is a run of XDR words, so they are multiples
+ * of 4.  An item that is not returned is {0, 0} (L2395-2396).
+ *
+ * aca_bits: the file system's own choices (_PC_ACL_NFS4_CHOICE: how a
+ * mode change treats the ACL, deletion, inheritance and the special
+ * identifiers it keeps), and this server's: ACC4BN_SEPFWX, as WRITE asks
+ * for ACE4_APPEND_DATA past the end of the file (nfsv4_op_write()).
+ * ACC4BN_AUTHWHO and ACC4BN_OTHWHO are clear (8.4.3: such a who is
+ * NFS4ERR_BADOWNER here), and so are ACC4BN_MBCA and ACC4BN_RVINV: an ACE
+ * that cannot be kept is refused, not changed.
+ */
+bool
+nfsv4_choice_put(XDR *x, struct vnode *vp)
+{
+	uint32_t pool[22], items[ACC4IN_COUNT][2], bits, lim, fetch, n, i;
+	uint32_t fsbits;
+
+	memset(items, 0, sizeof(items));
+	fsbits = (uint32_t)acl_pathconf(vp, _PC_ACL_NFS4_CHOICE, 0);
+	bits = (fsbits & (1U << ACC4BN_SMJUST3 | 1U << ACC4BN_SMOLD |
+	    1U << ACC4BN_SMFULL | 1U << ACC4BN_INHFULL | 1U << ACC4BN_SVTX |
+	    1U << ACC4BN_SVTXOLD | 1U << ACC4BN_CRWHO |
+	    1U << ACC4BN_ORIGHTSWHO)) | 1U << ACC4BN_SEPFWX;
+	n = 0;
+	/*
+	 * ACC4IN_INFMB, ace4maskinfo of 8.3.15 (L6353-6363).  needed is
+	 * what mode's r, w and x stand for (10.5); defall what is had
+	 * without an ACE (8.3.18): READ_ATTRIBUTES, READ_ACL and SYNCHRONIZE
+	 * as RFC 8881 s6.2.1.3.2 has them, and DELETE where deletion goes by
+	 * 8.3.20 (L7379-7385: an object whose ACL does not name DELETE may
+	 * be deleted, and the default is then to be reported).  defown, what
+	 * the owner holds without one and OWNER_RIGHTS@ takes away (8.4.3),
+	 * is READ_ACL and WRITE_ACL.  The other rights the file system lets
+	 * the owner have that way (READ_ATTRIBUTES, WRITE_ATTRIBUTES,
+	 * WRITE_OWNER) are not listed.
+	 */
+	items[ACC4IN_INFMB][0] = n * 4;
+	pool[n++] = CHOICE_VALID | ACE4_DELETE_CHILD;		/* acmi_dir */
+	pool[n++] = CHOICE_VALID | ACE4_DELETE_CHILD;
+	pool[n++] = ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE;
+	pool[n++] = CHOICE_VALID;				/* acmi_ofo */
+	pool[n++] = CHOICE_VALID;
+	pool[n++] = ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE;
+	pool[n++] = ACE4_READ_ATTRIBUTES | ACE4_READ_ACL | ACE4_SYNCHRONIZE |
+	    ((fsbits & 1U << ACC4BN_SVTX) != 0 ? ACE4_DELETE : 0);
+	pool[n++] = ACE4_READ_ACL | ACE4_WRITE_ACL;
+	items[ACC4IN_INFMB][1] = n * 4 - items[ACC4IN_INFMB][0];
+	/*
+	 * ACC4IN_ODDMB is not returned: the ombr4word fields of 8.3.14
+	 * (L6236-6242) disagree with each other.  ACC4IN_STOREUA neither:
+	 * nothing is kept that is not enforced (12.2).
+	 */
+	/* ACC4IN_TSUPP, 8.1.2: a bit for each acetype4 taken. */
+	items[ACC4IN_TSUPP][0] = n * 4;
+	pool[n++] = 1U << ACE4_ACCESS_ALLOWED_ACE_TYPE |
+	    1U << ACE4_ACCESS_DENIED_ACE_TYPE;
+	items[ACC4IN_TSUPP][1] = 4;
+	/* ACC4IN_WINSA, acc4_winsa of 12.3 (L9667-9673), as WRITE does. */
+	items[ACC4IN_WINSA][0] = n * 4;
+	pool[n++] = A4A_WINPOB;
+	pool[n++] = A4PT_ATEND;
+	items[ACC4IN_WINSA][1] = 8;
+	/*
+	 * ACC4IN_ASLIM, acc4_aslim of 12.4 (L9820-9834): ACEs to store, and
+	 * to fetch in 32-bit words (L9860) the most a reply of the acl or
+	 * the dacl can hold: a count, an aclflag4 and as many ACEs as
+	 * struct acl has, each of four words and a who.  The sacl holds
+	 * none.  No type has limits of its own.
+	 */
+	lim = acl_limit(vp);
+	fetch = 2 + ACL_MAX_ENTRIES * (4 + (NFSV4_IDSTR_MAX + 3) / 4);
+	items[ACC4IN_ASLIM][0] = n * 4;
+	pool[n++] = lim;					/* a4as_acl */
+	pool[n++] = lim;
+	pool[n++] = fetch;
+	pool[n++] = 0;						/* a4as_sacl */
+	pool[n++] = 0;
+	pool[n++] = 0;
+	pool[n++] = lim;					/* a4as_dacl */
+	pool[n++] = lim;
+	pool[n++] = fetch;
+	pool[n++] = 0;						/* a4as_types */
+	items[ACC4IN_ASLIM][1] = n * 4 - items[ACC4IN_ASLIM][0];
+	KASSERT(n <= __arraycount(pool));
+
+	if (!xdr_u_int32_t(x, &(uint32_t){ 1 }) || !xdr_u_int32_t(x, &bits))
+		return false;
+	if (!xdr_u_int32_t(x, &(uint32_t){ ACC4IN_COUNT }))
+		return false;
+	for (i = 0; i < ACC4IN_COUNT; i++) {
+		if (!xdr_u_int32_t(x, &items[i][0]) ||
+		    !xdr_u_int32_t(x, &items[i][1]))
+			return false;
+	}
+	if (!xdr_u_int32_t(x, &(uint32_t){ n * 4 }))
+		return false;
+	for (i = 0; i < n; i++) {
+		if (!xdr_u_int32_t(x, &pool[i]))
+			return false;
+	}
+	return true;
 }
 
 /*
@@ -340,11 +533,27 @@ acl_parse_who(XDR *x, struct acl_entry *ae, bool group, uint32_t flavor,
 			return NFS4_OK;
 		}
 	}
-	/* A special identifier that is none of the above, s5.9. */
+	/*
+	 * A special identifier that is none of the above, s5.9.  That
+	 * includes the seven of authentication in
+	 * draft-ietf-nfsv4-acls-update-06 8.4.3 (INTERACTIVE@ to SERVICE@),
+	 * which are OPTIONAL and neither kept nor evaluated here; ACL_Choice
+	 * says so with ACC4BN_AUTHWHO clear.
+	 */
 	if (buf[len - 1] == '@')
 		return NFS4ERR_BADOWNER;
 
 	st = nfsv4_attr_strid(group, buf, len, flavor, &id);
+	/*
+	 * draft-ietf-nfsv4-acls-update-06 8.4.1 (L7733-7737): a user with
+	 * ACE4_IDENTIFIER_GROUP is a group whose only member is that user,
+	 * which matches as that user does, and is kept as one.
+	 */
+	if (st == NFS4ERR_BADOWNER && group &&
+	    nfsv4_attr_strid(false, buf, len, flavor, &id) == NFS4_OK) {
+		group = false;
+		st = NFS4_OK;
+	}
 	if (st != NFS4_OK)
 		return st;
 	ae->ae_tag = group ? ACL_GROUP : ACL_USER;
@@ -359,7 +568,7 @@ acl_parse_who(XDR *x, struct acl_entry *ae, bool group, uint32_t flavor,
  */
 static uint32_t
 acl_parse_aces(XDR *x, uint32_t flavor, struct acl **aclp, bool dacl,
-    bool ext)
+    bool ext, bool choice)
 {
 	struct acl *acl;
 	struct acl_entry *ae;
@@ -368,8 +577,13 @@ acl_parse_aces(XDR *x, uint32_t flavor, struct acl **aclp, bool dacl,
 
 	if (!xdr_u_int32_t(x, &cnt))
 		return NFS4ERR_BADXDR;
+	/*
+	 * s6.2.1.2; or, where ACL_Choice is returned, the error of
+	 * draft-ietf-nfsv4-acls-update-06 5.3 (L1683-1688) for a count
+	 * that could never be stored.
+	 */
 	if (cnt > ACL_MAX_ENTRIES)
-		return NFS4ERR_ATTRNOTSUPP;	/* s6.2.1.2 */
+		return choice ? NFS4ERR_ACLST_TOOBIG : NFS4ERR_ATTRNOTSUPP;
 
 	acl = acl_alloc(KM_SLEEP);
 	*aclp = acl;
@@ -398,11 +612,21 @@ acl_parse_aces(XDR *x, uint32_t flavor, struct acl **aclp, bool dacl,
 		if ((flag & ACE4_INHERIT_ONLY_ACE) != 0 && (flag &
 		    (ACE4_FILE_INHERIT_ACE | ACE4_DIRECTORY_INHERIT_ACE)) == 0)
 			return NFS4ERR_ATTRNOTSUPP;
+		/* draft-ietf-nfsv4-acls-update-06 8.4.3 (L8018-8021, L8038) */
+		if ((ae->ae_tag == ACL_CREATOR_OWNER ||
+		    ae->ae_tag == ACL_CREATOR_GROUP) &&
+		    (flag & ACE4_INHERIT_ONLY_ACE) == 0)
+			return NFS4ERR_INVAL;
 		flag &= ~ACE4_IDENTIFIER_GROUP;
 		ae->ae_flags = 0;
-		/* s6.4.3.2: in a dacl, not in the acl. */
-		if (dacl && (flag & ACE4_INHERITED_ACE) != 0) {
-			ae->ae_flags |= ACL_ENTRY_INHERITED;
+		/*
+		 * s6.4.3.2: in a dacl, not in the acl, where
+		 * draft-ietf-nfsv4-acls-update-06 8.4.1 (L7777-7779) has
+		 * servers clear it: it is dropped rather than refused.
+		 */
+		if ((flag & ACE4_INHERITED_ACE) != 0) {
+			if (dacl)
+				ae->ae_flags |= ACL_ENTRY_INHERITED;
 			flag &= ~ACE4_INHERITED_ACE;
 		}
 		for (j = 0; j < __arraycount(acl_flags); j++) {
@@ -425,10 +649,11 @@ acl_parse_aces(XDR *x, uint32_t flavor, struct acl **aclp, bool dacl,
 }
 
 uint32_t
-nfsv4_acl_parse(XDR *x, uint32_t flavor, struct acl **aclp)
+nfsv4_acl_parse(XDR *x, uint32_t flavor, struct acl **aclp, bool choice)
 {
 
-	return acl_parse_aces(x, flavor, aclp, false, acl_nfs4_extwho != 0);
+	return acl_parse_aces(x, flavor, aclp, false, acl_nfs4_extwho != 0,
+	    choice);
 }
 
 /*
@@ -439,7 +664,7 @@ nfsv4_acl_parse(XDR *x, uint32_t flavor, struct acl **aclp)
  */
 uint32_t
 nfsv4_dacl_parse(XDR *x, uint32_t flavor, struct acl **aclp,
-    uint32_t *flagsp, bool xdacl)
+    uint32_t *flagsp, bool xdacl, bool choice)
 {
 
 	if (!xdr_u_int32_t(x, flagsp))
@@ -447,7 +672,129 @@ nfsv4_dacl_parse(XDR *x, uint32_t flavor, struct acl **aclp,
 	if ((*flagsp & ~ACL4_FLAGS) != 0)
 		return NFS4ERR_INVAL;
 	return acl_parse_aces(x, flavor, aclp, true,
-	    xdacl || acl_nfs4_extwho != 0);
+	    xdacl || acl_nfs4_extwho != 0, choice);
+}
+
+/*
+ * The sacl, RFC 8881 s6.2.3, of ALARM and AUDIT ACEs, neither of which a
+ * file system here supports (aclsupport): it is always empty, and one
+ * that is not is an ACE that cannot be stored, NFS4ERR_ATTRNOTSUPP
+ * (s6.2.1.2, draft-ietf-nfsv4-acls-update-06 5.11).  Its aclflag4 is
+ * taken and not kept.
+ */
+uint32_t
+nfsv4_sacl_parse(XDR *x, bool choice)
+{
+	uint32_t flags, cnt;
+
+	if (!xdr_u_int32_t(x, &flags) || !xdr_u_int32_t(x, &cnt))
+		return NFS4ERR_BADXDR;
+	if ((flags & ~ACL4_FLAGS) != 0)
+		return NFS4ERR_INVAL;
+	if (cnt > ACL_MAX_ENTRIES && choice)
+		return NFS4ERR_ACLST_TOOBIG;
+	return cnt == 0 ? NFS4_OK : NFS4ERR_ATTRNOTSUPP;
+}
+
+bool
+nfsv4_sacl_put(XDR *x)
+{
+	uint32_t zero = 0;
+
+	return xdr_u_int32_t(x, &zero) && xdr_u_int32_t(x, &zero);
+}
+
+/*
+ * What the first ALLOW or DENY ACE of acl that applies to cred and names
+ * perm says, s6.2.1: 1 allowed, 0 denied, -1 no such ACE.  Whether one
+ * of OWNER_RIGHTS@ applies goes to *orp.  An inherit-only ACE decides
+ * nothing.
+ */
+static int
+acl_decide(const struct acl *acl, const struct vattr *va, kauth_cred_t cred,
+    acl_perm_t perm, bool *orp)
+{
+	const struct acl_entry *ae;
+	uid_t uid = kauth_cred_geteuid(cred);
+	int ismember;
+	bool match;
+	u_int i;
+
+	for (i = 0; i < acl->acl_cnt; i++) {
+		ae = &acl->acl_entry[i];
+		if ((ae->ae_flags & ACL_ENTRY_INHERIT_ONLY) != 0 ||
+		    (ae->ae_entry_type != ACL_ENTRY_TYPE_ALLOW &&
+		    ae->ae_entry_type != ACL_ENTRY_TYPE_DENY))
+			continue;
+		ismember = 0;
+		switch (ae->ae_tag) {
+		case ACL_USER_OBJ:
+		case ACL_OWNER_RIGHTS:
+			match = uid == va->va_uid;
+			break;
+		case ACL_USER:
+			match = uid == ae->ae_id;
+			break;
+		case ACL_GROUP_OBJ:
+			match = kauth_cred_ismember_gid(cred, va->va_gid,
+			    &ismember) == 0 && ismember;
+			break;
+		case ACL_GROUP:
+			match = kauth_cred_ismember_gid(cred, ae->ae_id,
+			    &ismember) == 0 && ismember;
+			break;
+		case ACL_EVERYONE:
+			match = true;
+			break;
+		default:
+			match = false;
+			break;
+		}
+		if (match && ae->ae_tag == ACL_OWNER_RIGHTS && orp != NULL)
+			*orp = true;
+		if (match && (ae->ae_perm & perm) != 0)
+			return ae->ae_entry_type == ACL_ENTRY_TYPE_ALLOW;
+	}
+	return -1;
+}
+
+/*
+ * May cred read (or, write, set) the sacl of vp?  By ACE4_SACL_ACCESS
+ * (draft-ietf-nfsv4-acls-update-06 8.3.1, L5701) where an ACE that
+ * applies to cred names it; where none does, as before that bit: anyone
+ * may read the (empty) sacl, and setting it takes what setting an ACL
+ * takes, WRITE_ACL, which the owner has without an ACE unless
+ * OWNER_RIGHTS@ takes it away (8.4.3).  This server evaluates the bits
+ * itself: VOP_ACCESS takes no mode for them.
+ */
+uint32_t
+nfsv4_sacl_access(struct vnode *vp, kauth_cred_t cred, bool write)
+{
+	struct acl *acl;
+	struct vattr va;
+	bool orights = false;
+	int d, error;
+
+	if (kauth_cred_geteuid(cred) == 0)
+		return NFS4_OK;
+	vn_lock(vp, LK_SHARED | LK_RETRY);
+	error = VOP_GETATTR(vp, &va, lwp0.l_cred);
+	VOP_UNLOCK(vp);
+	if (error != 0)
+		return nfsv4_errno(error);
+	if (nfsv4_acl_get(vp, nfsv4_acl_type_all(vp), lwp0.l_cred,
+	    &acl) != NFS4_OK)
+		return write ? NFS4ERR_ACCESS : NFS4_OK;
+	d = acl_decide(acl, &va, cred, ACL_SACL_ACCESS, NULL);
+	if (d < 0 && write) {
+		d = acl_decide(acl, &va, cred, ACL_WRITE_ACL, NULL);
+		/* A perm of none goes through all, for OWNER_RIGHTS@. */
+		(void)acl_decide(acl, &va, cred, 0, &orights);
+		if (d < 0)
+			d = kauth_cred_geteuid(cred) == va.va_uid && !orights;
+	}
+	acl_free(acl);
+	return d != 0 ? NFS4_OK : NFS4ERR_ACCESS;
 }
 
 /*
@@ -573,14 +920,14 @@ nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
 		return NFS4_OK;
 	acl = acl_alloc(KM_SLEEP);
 	acl->acl_maxcnt = ACL_MAX_ENTRIES;
+	vn_lock(vp, LK_SHARED | LK_RETRY);
+	error = VOP_GETATTR(vp, &va, cred);
+	VOP_UNLOCK(vp);
+	if (error != 0) {
+		acl_free(acl);
+		return nfsv4_errno(error);
+	}
 	if (excl) {
-		vn_lock(vp, LK_SHARED | LK_RETRY);
-		error = VOP_GETATTR(vp, &va, cred);
-		VOP_UNLOCK(vp);
-		if (error != 0) {
-			acl_free(acl);
-			return nfsv4_errno(error);
-		}
 		acl_nfs4_sync_acl_from_mode(acl, 0, va.va_uid);
 	} else {
 		/* All of it, as all of it is to be inherited. */
@@ -603,6 +950,48 @@ nfsv4_acl_noattr(struct vnode *dvp, struct vnode *vp, bool excl,
 			    (flags & ACL_ENTRY_NO_PROPAGATE_INHERIT) != 0) :
 			    (flags & ACL_ENTRY_FILE_INHERIT) == 0)
 				continue;
+			/*
+			 * CREATOR_OWNER@ and CREATOR_GROUP@,
+			 * draft-ietf-nfsv4-acls-update-06 8.4.1 (L7621) and
+			 * 8.4.3 (L8026-8036): an ACE for the creator and its
+			 * group where it applies, with no inheritance of its
+			 * own, and the original as well where it is handed
+			 * on, below.  As the file system does it.
+			 */
+			if (ae->ae_tag == ACL_CREATOR_OWNER ||
+			    ae->ae_tag == ACL_CREATOR_GROUP) {
+				if (acl->acl_cnt >= ACL_MAX_ENTRIES)
+					break;
+				if (!isdir ||
+				    (flags & ACL_ENTRY_DIRECTORY_INHERIT) != 0) {
+					struct acl_entry *ne;
+
+					ne = &acl->acl_entry[acl->acl_cnt++];
+					*ne = *ae;
+					if (ae->ae_tag == ACL_CREATOR_OWNER) {
+						ne->ae_tag = ACL_USER;
+						ne->ae_id = va.va_uid;
+					} else {
+						ne->ae_tag = ACL_GROUP;
+						ne->ae_id = va.va_gid;
+					}
+					ne->ae_flags = (flags &
+					    (ACL_ENTRY_SUCCESSFUL_ACCESS |
+					    ACL_ENTRY_FAILED_ACCESS)) |
+					    ACL_ENTRY_INHERITED;
+				}
+				if (!isdir ||
+				    (flags & ACL_ENTRY_NO_PROPAGATE_INHERIT) != 0)
+					continue;
+				if (acl->acl_cnt >= ACL_MAX_ENTRIES)
+					break;
+				acl->acl_entry[acl->acl_cnt] = *ae;
+				acl->acl_entry[acl->acl_cnt++].ae_flags |=
+				    ACL_ENTRY_INHERITED;
+				continue;
+			}
+			if (acl->acl_cnt >= ACL_MAX_ENTRIES)
+				break;
 			acl->acl_entry[acl->acl_cnt] = *ae;
 			ae = &acl->acl_entry[acl->acl_cnt++];
 			ae->ae_flags &= ~ACL_ENTRY_INHERIT_ONLY;
@@ -773,11 +1162,39 @@ nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred,
 	if (st0 != NFS4_OK)
 		return st0;
 	struct acl *acl = c->c_setacl;
+	struct vattr va;
+	uint32_t cnt;
 	int error;
 
+	/* The sacl, which is empty and stays so; who may set it. */
+	if (c->c_xs.xs_sacl) {
+		c->c_xs.xs_sacl = false;
+		st0 = nfsv4_sacl_access(vp, aclcred, true);
+		if (st0 != NFS4_OK)
+			return st0;
+	}
 	if (acl == NULL)
 		return NFS4_OK;
 	c->c_setacl = NULL;
+	/*
+	 * draft-ietf-nfsv4-acls-update-06 5.2 (L1606-1633): an array of no
+	 * ACEs is no ACL, and setting it takes the ACL away, which leaves
+	 * the access the mode gives: the ACL that the mode makes, as the
+	 * mode is now (it is set before this, s6.4.1.3).  Through the acl
+	 * or the dacl the entries those do not show stay, as they do for
+	 * any ACL set through them.
+	 */
+	cnt = acl->acl_cnt;
+	if (cnt == 0) {
+		vn_lock(vp, LK_SHARED | LK_RETRY);
+		error = VOP_GETATTR(vp, &va, lwp0.l_cred);
+		VOP_UNLOCK(vp);
+		if (error != 0) {
+			acl_free(acl);
+			return nfsv4_errno(error);
+		}
+		acl_nfs4_sync_acl_from_mode(acl, va.va_mode, va.va_uid);
+	}
 	/*
 	 * The acl and the dacl as ACL_TYPE_NFS4, under which the file
 	 * system keeps the ACEs that those two do not show.
@@ -796,6 +1213,16 @@ nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred,
 	/* An ACL that cannot be stored, s6.2.1.2. */
 	if (error == EINVAL || error == EOPNOTSUPP)
 		return NFS4ERR_ATTRNOTSUPP;
+	/*
+	 * One with too many ACEs, where ACL_Choice says how many there may
+	 * be: draft-ietf-nfsv4-acls-update-06 5.3 (L1668-1681).  Past the
+	 * routine limit it was a gamble that lost; within it, the file
+	 * system could not fit it after all (the ACEs that the acl and the
+	 * dacl do not show are kept as well).
+	 */
+	if (error == ENOSPC && c->c_xs.xs_choice)
+		return cnt > acl_limit(vp) ? NFS4ERR_ACLST_NOFIT :
+		    NFS4ERR_ACLST_POORFIT;
 	return nfsv4_errno(error);
 }
 
