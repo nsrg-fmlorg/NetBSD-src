@@ -47,9 +47,8 @@ S = {k: session(k.encode(), u, g[0], g) for k, (u, g) in USERS.items()}
 # and inherit_only.
 W = ACE4_WRITE_DATA | ACE4_APPEND_DATA
 # What G0 gives everyone on the directory, for the creator to make a file:
-# a write to a directory is asked as ADD_FILE, ADD_SUBDIRECTORY and
-# DELETE_CHILD together.
-GM = W | ACE4_EXECUTE | ACE4_READ_DATA | ACE4_DELETE_CHILD
+# all but WRITE_ACL and WRITE_OWNER, as the group's ACE of xdacl.py's area.
+GM = 0x1f01ff & ~(ACE4_WRITE_ACL | ACE4_WRITE_OWNER)
 EXT = ('CREATOR_OWNER@', 'CREATOR_GROUP@', 'OWNER_RIGHTS@')
 def to_ace(a):
     who, t, m, i = a
