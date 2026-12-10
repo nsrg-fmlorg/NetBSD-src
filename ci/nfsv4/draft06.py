@@ -636,6 +636,55 @@ for old in (0, 1, 2):
           res[0][1] > 0, True)
 sysctl('vfs.zfs.acl_mode_old', 0)
 
+print('=== R17: the same on a ZPL version 4 dataset (no system attributes)')
+# zfs_mknode() stores the ACL of such a znode by another path.  Measured
+# on the server: the 512 chmods, and the rwx of a directory made under
+# each of the 512 umasks (mkdir asks 0777 & ~umask).
+MKDIRS = r'''
+d=$1; n=0; m=0
+while [ $m -lt 512 ]; do
+	want=$(printf %o $((0777 & ~m)))
+	(umask $(printf %o $m); mkdir "$d/m$m") || n=$((n + 1))
+	[ "$(stat -f %Lp "$d/m$m")" = "$want" ] || n=$((n + 1))
+	m=$((m + 1))
+done
+echo $n
+'''
+v4 = '%s/v4-%s' % (POOL, stamp.decode())
+rc, out = srvsh('export LD_LIBRARY_PATH=/lib; zfs create -o version=4 -o '
+                'aclmode=passthrough "$1" && zfs get -H -o value version "$1"',
+                v4)
+t('a dataset of ZPL version 4', out, '4')
+for old in (0, 1, 2):
+    sysctl('vfs.zfs.acl_mode_old', old)
+    for what, owners in (('', ''), (', and a chown', 'c')):
+        lp = '/%s/f%d%s' % (v4, old, owners)
+        srvsh('touch "$1"; chmod 644 "$1"', lp)
+        rc, out = srvsh(LOCAL, lp, owners)
+        print('       old=%d version 4%s: chmods that do not read back %s' %
+              (old, what, out))
+        if old != 2:
+            t('old=%d version 4%s: chmods that do not read back' %
+              (old, what), out, '0')
+    dp = '/%s/m%d' % (v4, old)
+    srvsh('mkdir "$1"; chmod 777 "$1"', dp)
+    rc, out = srvsh(MKDIRS, dp)
+    print('       old=%d version 4: mkdirs whose mode is not 0777 & ~umask %s'
+          % (old, out))
+    if old != 2:
+        t('old=%d version 4: mkdirs whose mode is not 0777 & ~umask' % old,
+          out, '0')
+    # The same on tank/x, version 5, for comparison.
+    dp = '/' + b'/'.join(base + [b'mk%d' % old]).decode()
+    srvsh('mkdir "$1"; chmod 777 "$1"', dp)
+    rc, out = srvsh(MKDIRS, dp)
+    print('       old=%d version 5: mkdirs whose mode is not 0777 & ~umask %s'
+          % (old, out))
+    if old != 2:
+        t('old=%d version 5: mkdirs whose mode is not 0777 & ~umask' % old,
+          out, '0')
+sysctl('vfs.zfs.acl_mode_old', 0)
+
 print('=== R18: aclmode=full (10.7.1)')
 aclmode('full')
 D = mkdir(path('d', 'r18-%s' % stamp.decode()), 0o777)
