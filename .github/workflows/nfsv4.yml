@@ -199,7 +199,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         run: |
-          ssh netbsd 'mkdir -p /mnt/v3 && mount_nfs -3 -T -o port=2050 127.0.0.1:/tank/x /mnt/v3 && sh /var/tmp/nfsv4/v3/t-v3.sh /mnt/v3 nb; umount /mnt/v3' 2>&1 | tee out/v3-netbsd.txt
+          ssh netbsd 'mkdir -p /mnt/v3 && mount_nfs -3 127.0.0.1:/tank/x /mnt/v3 && sh /var/tmp/nfsv4/v3/t-v3.sh /mnt/v3 nb; umount /mnt/v3' 2>&1 | tee out/v3-netbsd.txt
       - name: NFSv3 (v3), the Linux client, with NFSACL and with noacl
         if: contains(needs.build.outputs.tests, ' v3 ')
         continue-on-error: true
@@ -235,7 +235,7 @@ jobs:
         timeout-minutes: 15
         run: |
           scp -q ci/nfsv4/v3/t-v3.sh ci/nfsv4/v3/users-fb.sh freebsd:/var/tmp/
-          ssh freebsd 'sh /var/tmp/users-fb.sh; mkdir -p /mnt/v3 && mount -t nfs -o nfsv3,tcp,port=2050 10.0.2.2:/tank/x /mnt/v3 && sh /var/tmp/t-v3.sh /mnt/v3 fb; umount /mnt/v3' 2>&1 | tee out/v3-freebsd.txt
+          ssh freebsd 'sh /var/tmp/users-fb.sh; mkdir -p /mnt/v3 && mount -t nfs -o nfsv3,tcp,port=2050 192.168.122.2:/tank/x /mnt/v3 && sh /var/tmp/t-v3.sh /mnt/v3 fb; umount /mnt/v3' 2>&1 | tee out/v3-freebsd.txt
       - name: NFSv3 (v3), Windows
         if: contains(needs.build.outputs.tests, ' v3 ')
         continue-on-error: true
