@@ -325,7 +325,13 @@ A program that asks for the ACL as
 .Dv ACL_TYPE_NFS4
 rather than
 .Dv ACL_TYPE_NFS4X
-is not shown such an entry, and the ACL it sets keeps the entry.
+is not shown such an entry, and the ACL it sets keeps the entry;
+.Dq Li creator_owner@
+and
+.Dq Li creator_group@
+specifying, in inherit-only entries of a directory only, the access a
+new file or directory inherits for the user that creates it and for its
+group, on file systems that support them.
 Note that
 .Dq Li everyone@
 is not the same as traditional Unix
@@ -341,8 +347,10 @@ In entries whose tag type is one of
 .Dq Li owner@ ,
 .Dq Li group@ ,
 .Dq Li everyone@ ,
-or
 .Dq Li owner_rights@ ,
+.Dq Li creator_owner@ ,
+or
+.Dq Li creator_group@ ,
 this field is omitted altogether, including the trailing comma.
 .It Ar "access permissions"
 Access permissions may be specified in either short or long form.

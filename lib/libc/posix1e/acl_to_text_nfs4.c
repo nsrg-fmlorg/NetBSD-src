@@ -109,6 +109,14 @@ format_who(char *str, size_t size, const acl_entry_t entry, int numeric)
 		snprintf(str, size, "owner_rights@");
 		break;
 
+	case ACL_CREATOR_OWNER:
+		snprintf(str, size, "creator_owner@");
+		break;
+
+	case ACL_CREATOR_GROUP:
+		snprintf(str, size, "creator_group@");
+		break;
+
 	default:
 		return (-1);
 	}
@@ -162,6 +170,8 @@ format_additional_id(char *str, size_t size, const acl_entry_t entry)
 	case ACL_GROUP_OBJ:
 	case ACL_EVERYONE:
 	case ACL_OWNER_RIGHTS:
+	case ACL_CREATOR_OWNER:
+	case ACL_CREATOR_GROUP:
 		str[0] = '\0';
 		break;
 
