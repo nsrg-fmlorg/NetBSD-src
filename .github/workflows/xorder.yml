@@ -1,0 +1,108 @@
+name: xorder
+# Two measurements on ZFS, started by hand only (2026-12-11).
+#  - Where the acl and the dacl leave the ACEs they do not show when a
+#    client of theirs writes an ACL back, and who may write afterwards,
+#    against a model of the evaluation (ci/nfsv4/xorder.py).
+#  - An ACL of no ACEs set by one client while another sets the mode
+#    (ci/nfsv4/acl0race.py): with the module of the tree, and with the
+#    same module without the commit that reads the mode under the lock
+#    the ACL is set under.
+# The time limit is the build job's of nfsv4.yml (70 minutes, the tools
+# and the kernel when no cache has them) with the measurements on top.
+on:
+  workflow_dispatch:
+concurrency:
+  group: xorder-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+      - run: sh ci/nfsv4/apt-mirror.sh
+      - uses: actions/cache/restore@v4
+        with:
+          path: nb/tools
+          key: nfsv4-tools-${{ hashFiles('ci/nfsv4/base') }}
+      - run: sh ci/nfsv4/build.sh kernel "$PWD/nb" "$PWD/out"
+      - run: sh ci/nfsv4/build.sh modules "$PWD/nb" "$PWD/out"
+      - run: sh ci/nfsv4/zfs-module.sh "$(cat ci/nfsv4/zfs-sha)" "$PWD/nb" "$PWD/out"
+      - name: The modules without the fix
+        run: |
+          c=$(git log --format=%H -1 --grep='^nfsv4: Read the mode for an empty ACL under')
+          test -n "$c"
+          git diff "$c" "$c^" -- sys/fs/nfsv4 | git apply
+          git diff --stat
+          touch sys/fs/nfsv4/*.c
+          sh ci/nfsv4/build.sh modules "$PWD/nb" "$PWD/out0"
+          git checkout -- sys/fs/nfsv4
+          cp out/modules/zfs.kmod out0/modules/
+          sha256sum out/modules/nfsv4.kmod out0/modules/nfsv4.kmod
+          ! cmp -s out/modules/nfsv4.kmod out0/modules/nfsv4.kmod
+      - uses: vmactions/netbsd-vm@v1
+        with:
+          release: '11.0'
+          cpu: 2
+          mem: 4096
+          sync: 'no'
+          copyback: false
+          run: uname -a
+      - name: The ZFS userland, the kernel, the modules without the fix
+        run: |
+          ssh netbsd 'mkdir -p /var/tmp/nfsv4'
+          scp ci/nfsv4/zfs-user.sh netbsd:/var/tmp/nfsv4/
+          ssh -o ServerAliveInterval=30 netbsd "sh /var/tmp/nfsv4/zfs-user.sh $(cat ci/nfsv4/zfs-sha)"
+          sh ci/oncrpc/swap.sh out/netbsd NFSV4T ssh netbsd
+          tar -C out0 -cf - modules | ssh netbsd 'tar -C /var/tmp/nfsv4 -xf -'
+          scp ci/nfsv4/in-vm.sh ci/nfsv4/nfsv4d.c ci/nfsv4/lockhold.c ci/nfsv4/nfs3tcp.c ci/nfsv4/udp41.c ci/nfsv4/restart.sh netbsd:/var/tmp/nfsv4/
+          ssh netbsd 'sh /var/tmp/nfsv4/in-vm.sh'
+          ssh netbsd 'zfs get -H -o name,property,value aclinherit,aclmode tank/x; cksum -a sha256 /stand/amd64/$(uname -r)/modules/nfsv4/nfsv4.kmod'
+          ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 \
+              -L 2049:127.0.0.1:2049 -R 40001:127.0.0.1:40001 -R 40002:127.0.0.1:40002 \
+              -R 40003:127.0.0.1:40003 -R 40004:127.0.0.1:40004 netbsd
+          sleep 2
+          PYNFS_ARGS=INIT LIMIT=120 sh ci/nfsv4/pynfs.sh "$PWD/out" /export/pynfs pynfs-init || true
+          cp ci/nfsv4/xorder.py ci/nfsv4/acl0race.py "$HOME/pynfs/nfs4.1/"
+          ssh netbsd 'sysctl -w vfs.nfsv4.xdacl=1; sysctl vfs.generic.acl_nfs4_extwho vfs.nfsv4.xdacl_attr'
+      - name: The order, without the fix
+        timeout-minutes: 15
+        run: (cd "$HOME/pynfs/nfs4.1" && timeout 800 python3 ./xorder.py /tank/x) 2>&1 | tee out/xorder-0.txt
+      - name: An empty ACL against a chmod, without the fix
+        timeout-minutes: 20
+        run: (cd "$HOME/pynfs/nfs4.1" && timeout 1000 python3 ./acl0race.py /tank/x 5000) 2>&1 | tee out/acl0race-0.txt
+      - name: The module with the fix
+        run: |
+          tar -C out -cf - modules/nfsv4.kmod | ssh netbsd 'tar -C /var/tmp/nfsv4 -xf - && cp /var/tmp/nfsv4/modules/nfsv4.kmod /stand/amd64/$(uname -r)/modules/nfsv4/ && sh /var/tmp/nfsv4/restart.sh'
+          ssh netbsd 'modstat nfsv4; cksum -a sha256 /stand/amd64/$(uname -r)/modules/nfsv4/nfsv4.kmod; sysctl -w vfs.nfsv4.xdacl=1; sysctl vfs.nfsv4 | grep -iE "lease|grace"'
+          sha256sum out/modules/nfsv4.kmod
+          # Past the grace period of the restart, for the OPENs.
+          sleep 120
+      - name: An empty ACL against a chmod, with the fix
+        timeout-minutes: 20
+        run: (cd "$HOME/pynfs/nfs4.1" && timeout 1000 python3 ./acl0race.py /tank/x 5000) 2>&1 | tee out/acl0race-1.txt
+      - name: The order, with the fix
+        timeout-minutes: 15
+        run: (cd "$HOME/pynfs/nfs4.1" && timeout 800 python3 ./xorder.py /tank/x) 2>&1 | tee out/xorder-1.txt
+      - name: What the kernel said
+        if: always()
+        run: ssh -o ConnectTimeout=20 netbsd 'uname -a; modstat | grep -E "nfsv4|zfs"; dmesg | tail -40' | tee out/kernel.txt || true
+      - name: Verdict
+        if: always()
+        run: |
+          grep -H -E '^(mismatched|chmods lost|rounds)' out/xorder-*.txt out/acl0race-*.txt
+          grep -q '^mismatched: 0$' out/xorder-0.txt
+          grep -q '^mismatched: 0$' out/xorder-1.txt
+          grep -q '^chmods lost: 0$' out/acl0race-1.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xorder
+          path: |
+            out/xorder-*.txt
+            out/acl0race-*.txt
+            out/kernel.txt
+            out/*.log
+          retention-days: 30
