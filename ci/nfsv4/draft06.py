@@ -96,9 +96,10 @@ def srv(cmd):
     return r.returncode, (r.stdout + r.stderr).strip()
 def srvsh(script, *args):
     # A script for sh on the server, on its standard input: no quoting.
+    # Its output alone: ssh says things of its own on stderr.
     r = subprocess.run(['ssh', 'netbsd', 'sh', '-s', '--'] + list(args),
                        input=script, capture_output=True, text=True)
-    return r.returncode, (r.stdout + r.stderr).strip()
+    return r.returncode, (r.stdout.strip() or r.stderr.strip())
 def sysctl(k, v):
     rc, out = srv('sysctl -w %s=%s' % (k, v))
     if rc != 0:
@@ -618,8 +619,6 @@ for old in (0, 1, 2):
         if rc != 0:
             print('       local file: %s' % out)
         rc, out = srvsh(LOCAL, lp, 'c' if owners else '')
-        # The count is the last line; ssh may say something before it.
-        out = out.splitlines()[-1] if out else out
         print('       old=%d %s: NFS %d differ %s, local %s' %
               (old, what, len(bad), bad[:6], out))
         res.append((what, len(bad), out))
