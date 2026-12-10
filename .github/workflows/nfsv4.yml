@@ -81,7 +81,7 @@ jobs:
       - run: sh ci/nfsv4/build.sh modules "$PWD/nb" "$PWD/out"
       # ZFS failing must not keep FFS and tmpfs from being measured.
       - continue-on-error: true
-        if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(steps.select.outputs.tests, ' ownerrights ') || contains(steps.select.outputs.tests, ' draft06 ')
+        if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(steps.select.outputs.tests, ' ownerrights ') || contains(steps.select.outputs.tests, ' draft06 ') || contains(steps.select.outputs.tests, ' v3 ')
         run: sh ci/nfsv4/zfs-module.sh "$(cat ci/nfsv4/zfs-sha)" "$PWD/nb" "$PWD/out"
       # The heavy stage, and a push that changes the script itself.
       - if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(steps.select.outputs.tests, ' each ')
@@ -121,6 +121,19 @@ jobs:
         with:
           name: out
           path: out
+      # NFSv3 (v3): the server's rpcbind, its NFS over UDP and its mountd
+      # are mapped on the runner (nat), so other VMs reach them at their
+      # gateway and Windows at the docker bridge; the runner's own rpcbind
+      # must not hold port 111.
+      - name: The runner's own rpcbind off, low ports for the VM's forwards
+        if: contains(needs.build.outputs.tests, ' v3 ')
+        run: |
+          sudo apt-get install -y -q nfs-common acl >/dev/null 2>&1
+          sudo systemctl stop rpcbind.socket rpcbind || true
+          sudo systemctl mask rpcbind.socket rpcbind || true
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: vmactions/netbsd-vm@v1
         with:
           release: '11.0'
@@ -128,6 +141,12 @@ jobs:
           mem: 4096
           sync: rsync
           copyback: false
+          nat: |
+            "tcp:111": "111"
+            "udp:111": "111"
+            "udp:2049": "2049"
+            "tcp:4046": "4046"
+            "udp:4046": "4046"
           run: uname -a
       - name: ctime on the stock kernel, as the control
         if: (github.event_name == 'workflow_dispatch' && inputs.only == '')
@@ -136,7 +155,7 @@ jobs:
           scp ci/nfsv4/ctime.c ci/nfsv4/ctime.sh netbsd:/var/tmp/nfsv4/
           ssh netbsd 'sh /var/tmp/nfsv4/ctime.sh' | tee out/ctime-stock.txt
       - name: The ZFS userland, on the stock kernel
-        if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights ') || contains(needs.build.outputs.tests, ' draft06 ')
+        if: (github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights ') || contains(needs.build.outputs.tests, ' draft06 ') || contains(needs.build.outputs.tests, ' v3 ')
         continue-on-error: true
         run: |
           ssh netbsd 'mkdir -p /var/tmp/nfsv4'
@@ -156,7 +175,7 @@ jobs:
           ssh netbsd 'sh /var/tmp/nfsv4/in-vm.sh'
       - name: Tunnel to the server
         run: |
-          ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 \
+          ssh -f -N -g -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 \
               -L 2049:127.0.0.1:2049 -L 2050:127.0.0.1:2050 \
               -L 2051:127.0.0.1:2051 \
               -R 40001:127.0.0.1:40001 -R 40002:127.0.0.1:40002 \
@@ -165,6 +184,69 @@ jobs:
           sleep 2
       - name: pynfs, and its INIT
         run: PYNFS_ARGS=INIT LIMIT=120 sh ci/nfsv4/pynfs.sh "$PWD/out" /export/pynfs pynfs-init || true
+      - name: NFSv3 (v3), Windows booting while the clients run
+        if: contains(needs.build.outputs.tests, ' v3 ')
+        run: sh ci/nfsv4/v3/win-host.sh START 172.17.0.1 /tank/x
+      - name: NFSv3 (v3), the server
+        if: contains(needs.build.outputs.tests, ' v3 ')
+        run: |
+          tar -cf - ci/nfsv4/v3 | ssh netbsd 'tar -C /var/tmp/nfsv4 -xf - --strip-components 2'
+          ssh netbsd 'sh /var/tmp/nfsv4/v3/v3-server-nb.sh nb lxa lxn lx2049 fb win' 2>&1 | tee out/v3-server.txt
+          sudo ss -lntup | grep -E ':(111|2049|2050|4046) ' || true
+          rpcinfo -p 127.0.0.1 || true
+      - name: NFSv3 (v3), the NetBSD client in the server's VM
+        if: contains(needs.build.outputs.tests, ' v3 ')
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          ssh netbsd 'mkdir -p /mnt/v3 && mount_nfs -3 -T -o port=2050 127.0.0.1:/tank/x /mnt/v3 && sh /var/tmp/nfsv4/v3/t-v3.sh /mnt/v3 nb; umount /mnt/v3' 2>&1 | tee out/v3-netbsd.txt
+      - name: NFSv3 (v3), the Linux client, with NFSACL and with noacl
+        if: contains(needs.build.outputs.tests, ' v3 ')
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          sudo mkdir -p /mnt/v3
+          sudo groupadd -g 2000 orusers; sudo groupadd -g 3000 proj; sudo groupadd -g 3001 solo
+          sudo useradd -u 2001 -g 2000 -G proj,solo -m -s /bin/sh m1
+          sudo useradd -u 2002 -g 2000 -G proj -m -s /bin/sh m2
+          sudo useradd -u 2003 -g 2000 -m -s /bin/sh out
+          # 2050 is nfsd(8) through nfs3tcp; lx2049 tries version 3 on the
+          # version 4 server's port, to record what it answers.
+          for a in lxa lxn lx2049; do
+            p=2050; [ $a = lx2049 ] && p=2049
+            o=vers=3,proto=tcp,port=$p,mountport=4046,mountproto=tcp,nolock,hard,timeo=100,retrans=2
+            [ $a = lxn ] && o=$o,noacl
+            { timeout 600 sh -c "sudo mount -v -t nfs -o $o 127.0.0.1:/tank/x /mnt/v3 && grep /mnt/v3 /proc/mounts &&
+              sudo sh ci/nfsv4/v3/t-v3.sh /mnt/v3 $a nfsacl"; sudo umount /mnt/v3; } 2>&1 | tee out/v3-linux-$a.txt
+          done
+      - name: NFSv3 (v3), a FreeBSD VM as a client
+        if: contains(needs.build.outputs.tests, ' v3 ')
+        continue-on-error: true
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: '15.1'
+          mem: 2048
+          copyback: false
+          sync: no
+          run: uname -a
+      - name: NFSv3 (v3), the FreeBSD client
+        if: contains(needs.build.outputs.tests, ' v3 ')
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          scp -q ci/nfsv4/v3/t-v3.sh ci/nfsv4/v3/users-fb.sh freebsd:/var/tmp/
+          ssh freebsd 'sh /var/tmp/users-fb.sh; mkdir -p /mnt/v3 && mount -t nfs -o nfsv3,tcp,port=2050 10.0.2.2:/tank/x /mnt/v3 && sh /var/tmp/t-v3.sh /mnt/v3 fb; umount /mnt/v3' 2>&1 | tee out/v3-freebsd.txt
+      - name: NFSv3 (v3), Windows
+        if: contains(needs.build.outputs.tests, ' v3 ')
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          : > $HOME/win/shared/go.txt
+          sh ci/nfsv4/v3/win-host.sh WAIT x x out || true
+          tail -c 30000 out/win-v3.log || true
+      - name: NFSv3 (v3), what the server holds
+        if: always() && contains(needs.build.outputs.tests, ' v3 ')
+        run: ssh netbsd 'sh /var/tmp/nfsv4/v3/sdump.sh /tank/x "env LD_LIBRARY_PATH=/lib /var/tmp/aclu/getfacl -q"' 2>&1 | tee out/v3-server-dump.txt
       - name: Edges of COMMIT and READDIR
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' edge '))
         run: |
@@ -489,6 +571,8 @@ jobs:
             out/ctime-*.txt
             out/linux-client-*.txt
             out/ownerrights-*.txt
+            out/v3-*.txt
+            out/win-*.log
             out/t41.txt
             out/t41b.txt
             out/retention.txt
