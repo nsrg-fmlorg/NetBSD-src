@@ -618,6 +618,8 @@ for old in (0, 1, 2):
         if rc != 0:
             print('       local file: %s' % out)
         rc, out = srvsh(LOCAL, lp, 'c' if owners else '')
+        # The count is the last line; ssh may say something before it.
+        out = out.splitlines()[-1] if out else out
         print('       old=%d %s: NFS %d differ %s, local %s' %
               (old, what, len(bad), bad[:6], out))
         res.append((what, len(bad), out))
@@ -628,7 +630,7 @@ for old in (0, 1, 2):
                   '%s locally' % (what, nbad, out))
         else:
             t('old=%d %s: over NFS, chmods that do not read back' %
-              (old, what), nbad, 0)
+              (old, what), str(nbad), '0')
             t('old=%d %s: locally, the same' % (old, what), out, '0')
     if old == 2:
         t('old=2: 10.5 over a chmod does not always read back',
