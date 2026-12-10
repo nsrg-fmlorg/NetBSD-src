@@ -12,6 +12,9 @@ cd $D && { pgrep -x nfs3tcp >/dev/null || nohup ./nfs3tcp 2050 </dev/null >nfs3t
 pkill -x mountd; sleep 1
 /usr/sbin/mountd -N -p 4046
 sleep 2
+# Windows asks rpcbind and speaks TCP only through the runner's relay
+# (relay.sh), whose port 2049 goes to nfs3tcp's 2050.
+cc -o $D/v3/regtcp $D/v3/regtcp.c && $D/v3/regtcp 2049
 rpcinfo -p 127.0.0.1
 showmount -e 127.0.0.1
 netstat -an -f inet | grep -E '\.(111|2049|2050|4046) '

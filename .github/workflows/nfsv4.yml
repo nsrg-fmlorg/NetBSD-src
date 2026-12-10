@@ -123,7 +123,7 @@ jobs:
           path: out
       # NFSv3 (v3): the server's rpcbind, its NFS over UDP and its mountd
       # are mapped on the runner (nat), so other VMs reach them at their
-      # gateway and Windows at the docker bridge; the runner's own rpcbind
+      # gateway and Windows at an address relayed to them (relay.sh); the runner's own rpcbind
       # must not hold port 111.
       - name: The runner's own rpcbind off, low ports for the VM's forwards
         if: contains(needs.build.outputs.tests, ' v3 ')
@@ -186,7 +186,7 @@ jobs:
         run: PYNFS_ARGS=INIT LIMIT=120 sh ci/nfsv4/pynfs.sh "$PWD/out" /export/pynfs pynfs-init || true
       - name: NFSv3 (v3), Windows booting while the clients run
         if: contains(needs.build.outputs.tests, ' v3 ')
-        run: sh ci/nfsv4/v3/win-host.sh START 172.17.0.1 /tank/x
+        run: sh ci/nfsv4/v3/win-host.sh START 172.31.255.1 /tank/x
       - name: NFSv3 (v3), the server
         if: contains(needs.build.outputs.tests, ' v3 ')
         run: |
@@ -199,7 +199,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         run: |
-          ssh netbsd 'mkdir -p /mnt/v3 && mount_nfs -3 127.0.0.1:/tank/x /mnt/v3 && sh /var/tmp/nfsv4/v3/t-v3.sh /mnt/v3 nb; umount /mnt/v3' 2>&1 | tee out/v3-netbsd.txt
+          ssh netbsd 'mkdir -p /mnt/v3 && mount_nfs -3 -u 127.0.0.1:/tank/x /mnt/v3 && sh /var/tmp/nfsv4/v3/t-v3.sh /mnt/v3 nb; umount /mnt/v3' 2>&1 | tee out/v3-netbsd.txt
       - name: NFSv3 (v3), the Linux client, with NFSACL and with noacl
         if: contains(needs.build.outputs.tests, ' v3 ')
         continue-on-error: true
@@ -241,6 +241,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 60
         run: |
+          sh ci/nfsv4/v3/relay.sh 172.31.255.1 2050
           : > $HOME/win/shared/go.txt
           sh ci/nfsv4/v3/win-host.sh WAIT x x out || true
           tail -c 30000 out/win-v3.log || true
