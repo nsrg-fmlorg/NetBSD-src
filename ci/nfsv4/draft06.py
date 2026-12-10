@@ -666,6 +666,15 @@ for old in (0, 1, 2):
         if old != 2:
             t('old=%d version 4%s: chmods that do not read back' %
               (old, what), out, '0')
+    # Under a directory that hands a named ACE down: what is inherited
+    # comes first, and the mode of the new directory is computed from it
+    # on the path zfs_mknode() takes; counted, not wanted.
+    ip = '/%s/i%d' % (v4, old)
+    srvsh('mkdir "$1"; chmod 777 "$1"; setfacl -m '
+          'user:2002:rwxp----------:fd-----:allow "$1"', ip)
+    rc, out = srvsh(MKDIRS, ip)
+    print('       old=%d version 4, a named ACE inherited: mkdirs whose mode '
+          'is not 0777 & ~umask %s' % (old, out))
     dp = '/%s/m%d' % (v4, old)
     srvsh('mkdir "$1"; chmod 777 "$1"', dp)
     rc, out = srvsh(MKDIRS, dp)
