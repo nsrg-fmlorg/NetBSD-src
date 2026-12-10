@@ -413,6 +413,35 @@ setfile(struct stat *fs, int fd)
 }
 
 #ifndef SMALL
+/*
+ * ACL_TYPE_NFS4 leaves out OWNER_RIGHTS@, CREATOR_OWNER@ and CREATOR_GROUP@
+ * (draft-ietf-nfsv4-acls-update) and keeps those the file has when it is
+ * set; ACL_TYPE_NFS4X has them all and sets the ACL as given.  The copy
+ * reads the source with ACL_TYPE_NFS4X where it can, and sets
+ * ACL_TYPE_NFS4X only when the ACL has one of those entries and the
+ * destination takes them: any other ACL is set as before, so an
+ * OWNER_RIGHTS@ the destination inherited stays.  A destination that
+ * cannot hold the entries is given ACL_TYPE_NFS4 and refuses them, as it
+ * refuses any other ACL it cannot hold.
+ */
+static int
+acl_has_extended_who(acl_t acl)
+{
+	acl_entry_t entry;
+	acl_tag_t tag;
+	int s;
+
+	for (s = acl_get_entry(acl, ACL_FIRST_ENTRY, &entry); s == 1;
+	    s = acl_get_entry(acl, ACL_NEXT_ENTRY, &entry)) {
+		if (acl_get_tag_type(entry, &tag) != 0)
+			break;
+		if (tag == ACL_OWNER_RIGHTS || tag == ACL_CREATOR_OWNER ||
+		    tag == ACL_CREATOR_GROUP)
+			return (1);
+	}
+	return (0);
+}
+
 int
 preserve_fd_acls(int source_fd, int dest_fd)
 {
@@ -424,6 +453,8 @@ preserve_fd_acls(int source_fd, int dest_fd)
 	if (ret > 0 ) {
 		acl_supported = 1;
 		acl_type = ACL_TYPE_NFS4;
+		if (fpathconf(source_fd, _PC_ACL_NFS4X) > 0)
+			acl_type = ACL_TYPE_NFS4X;
 	} else if (ret < 0 && errno != EINVAL) {
 		warn("fpathconf(..., _PC_ACL_NFS4) failed for %s", to.p_path);
 		return (1);
@@ -456,6 +487,9 @@ preserve_fd_acls(int source_fd, int dest_fd)
 		acl_free(acl);
 		return (0);
 	}
+	if (acl_type == ACL_TYPE_NFS4X && (!acl_has_extended_who(acl) ||
+	    fpathconf(dest_fd, _PC_ACL_NFS4X) <= 0))
+		acl_type = ACL_TYPE_NFS4;
 	if (acl_set_fd_np(dest_fd, acl, acl_type) < 0) {
 		warn("failed to set acl entries for %s", to.p_path);
 		acl_free(acl);
@@ -479,6 +513,9 @@ preserve_dir_acls(struct stat *fs, char *source_dir, char *dest_dir)
 	if (ret > 0) {
 		acl_supported = 1;
 		acl_type = ACL_TYPE_NFS4;
+		if ((S_ISLNK(fs->st_mode) ? lpathconf(source_dir, _PC_ACL_NFS4X) :
+		    pathconf(source_dir, _PC_ACL_NFS4X)) > 0)
+			acl_type = ACL_TYPE_NFS4X;
 	} else if (ret < 0 && errno != EINVAL) {
 		warn("fpathconf(..., _PC_ACL_NFS4) failed for %s", source_dir);
 		return (1);
@@ -543,6 +580,10 @@ preserve_dir_acls(struct stat *fs, char *source_dir, char *dest_dir)
 		acl_free(acl);
 		return (0);
 	}
+	if (acl_type == ACL_TYPE_NFS4X && (!acl_has_extended_who(acl) ||
+	    (S_ISLNK(fs->st_mode) ? lpathconf(dest_dir, _PC_ACL_NFS4X) :
+	    pathconf(dest_dir, _PC_ACL_NFS4X)) <= 0))
+		acl_type = ACL_TYPE_NFS4;
 	if (aclsetf(dest_dir, acl_type, acl) < 0) {
 		warn("failed to set acl entries on %s", dest_dir);
 		acl_free(acl);
