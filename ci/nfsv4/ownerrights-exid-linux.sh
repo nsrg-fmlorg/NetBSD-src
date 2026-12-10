@@ -1,12 +1,13 @@
 #!/bin/sh
 # The Linux client of the runner and nfs4-acl-tools as they come, against
 # a server that leaves OWNER_RIGHTS@ out of the acl and the dacl
-# (vfs.generic.acl_nfs4_extwho=0) and serves the xdacl, which they do not
-# ask for.  They copy the ACL through as text, so they would not harm the
+# (vfs.generic.acl_nfs4_extwho=0) for clients that do not set the flag of
+# vfs.nfsv4.exchid_extwho at EXCHANGE_ID, as this one does not.  They copy the ACL through as text, so they would not harm the
 # ACE if they saw it; here they do not see it, and whatever root does
 # with them must leave it where it was.  What the server has is read
 # there, by the tree's getfacl.  After ownerrights-linux.sh, which made
-# the users.  ownerrights-xdacl-linux.sh OUT
+# the users.  Last, the same client on an export of -extwho=new, where it
+# is told the who all the same.  ownerrights-exid-linux.sh OUT
 OUT=$1
 VERS=${VERS:-4.1}
 m=/mnt/or
@@ -24,15 +25,10 @@ mnt() { sudo mount -t nfs -o vers=$VERS,proto=tcp,port=2049,addr=127.0.0.1,clien
 	    127.0.0.1:/tank/x $m; }
 {
 	uname -r; dpkg -s nfs4-acl-tools | grep '^Version'
-	srv 'sysctl vfs.nfsv4.xdacl vfs.nfsv4.xdacl_attr vfs.generic.acl_nfs4_extwho'
+	srv 'sysctl -w vfs.nfsv4.exchid_extwho=2048; sysctl vfs.generic.acl_nfs4_extwho'
 	srv "mkdir $A; chown root:proj $A; chmod 770 $A
 	    /var/tmp/aclu/setfacl -m owner_rights@:c:fd:allow,g:proj:rwxpDdaARWcs:fd:allow $A; $G -q $A"
-	echo "--- a mount with a bit in supported_attrs that the client does not know, at 93 and at 95"
-	for n in 93 95; do
-		srv "sysctl -w vfs.nfsv4.xdacl_attr=$n" >/dev/null
-		mnt; echo "  xdacl_attr=$n: mount rc=$?"; sudo ls -ld $m/lx$$ | sed 's/^/    /'
-		[ $n = 95 ] || sudo umount $m
-	done
+	mnt; echo "  mount rc=$?"; sudo ls -ld $m/lx$$ | sed 's/^/    /'
 	f=$m/lx$$/f
 	sudo -u m1 sh -c "umask 022; echo a > $f"
 	echo "--- the file a member made: the server's ACL, and what nfs4_getfacl shows"
@@ -70,5 +66,20 @@ mnt() { sudo mount -t nfs -o vers=$VERS,proto=tcp,port=2049,addr=127.0.0.1,clien
 	same "the member's attempts" f
 	run sudo chmod 660 $f; echo "  after root's chmod: $(tags f)"
 	sudo umount $m
-} 2>&1 | tee "$OUT/ownerrights-xdacl-linux-$VERS.txt"
+	echo "--- the same client on /tank/xn, exported -extwho=new"
+	srv "LD_LIBRARY_PATH=/lib zfs list tank/xn >/dev/null 2>&1 || LD_LIBRARY_PATH=/lib zfs create -o aclmode=passthrough -o aclinherit=passthrough tank/xn
+	    chmod 1777 /tank/xn; echo a > /tank/xn/f$$; /var/tmp/aclu/setfacl -m owner_rights@:c::allow,u:2003:r::allow /tank/xn/f$$
+	    cp /etc/exports /etc/exports.lx; echo '/tank/xn -maproot=root -noresvport -extwho=new' >> /etc/exports
+	    kill -HUP \$(cat /var/run/mountd.pid); sleep 2"
+	sudo mount -t nfs -o vers=$VERS,proto=tcp,port=2049,addr=127.0.0.1,clientaddr=127.0.0.1,sec=sys,hard,timeo=100,retrans=2 \
+	    127.0.0.1:/tank/xn $m; echo "  mount rc=$?"
+	sudo nfs4_getfacl $m/f$$ | sed 's/^/    client: /'
+	echo "  OWNER_RIGHTS@ in what the client shows: $(sudo nfs4_getfacl $m/f$$ | grep -c OWNER_RIGHTS@)"
+	run sudo nfs4_setfacl -x A::OWNER_RIGHTS@:c $m/f$$
+	echo "  OWNER_RIGHTS@ on the server after it was taken out: $(srv "/var/tmp/aclu/getfacl -q /tank/xn/f$$" | grep -c owner_rights@)"
+	run sudo nfs4_setfacl -a A::OWNER_RIGHTS@:c $m/f$$
+	echo "  OWNER_RIGHTS@ on the server after it was put back: $(srv "/var/tmp/aclu/getfacl -q /tank/xn/f$$" | grep -c owner_rights@)"
+	sudo umount $m
+	srv 'mv /etc/exports.lx /etc/exports; kill -HUP $(cat /var/run/mountd.pid); sysctl -w vfs.nfsv4.exchid_extwho=0'
+} 2>&1 | tee "$OUT/ownerrights-exid-linux-$VERS.txt"
 rm -rf "$W"

@@ -21,7 +21,8 @@ op = nfs_ops.NFS4ops()
 
 POOL = sys.argv[1].strip('/')
 CHOICE = 94
-XDACL = 95
+# EXCHGID4_FLAG_SUPP_EXT_WHO, as the server is set here; nfsv4_proto.h
+EXTWHO = 0x800
 stamp = b'%d' % os.getpid()
 fails = 0
 
@@ -61,16 +62,14 @@ def pack_choice(self, v):
     self.pack_opaque(pool)
 nfs4lib.FancyNFS4Unpacker.unpack_acl_choice = unpack_choice
 nfs4lib.FancyNFS4Packer.pack_acl_choice = pack_choice
-def numbers(choice, xdacl):
+def numbers(choice):
     for n in list(nfs4lib.bitnum2unpacker):
         if n > 76:
             del nfs4lib.bitnum2unpacker[n]
             del nfs4lib.bitnum2packer[n]
     nfs4lib.bitnum2unpacker[choice] = 'unpack_acl_choice'
     nfs4lib.bitnum2packer[choice] = 'pack_acl_choice'
-    nfs4lib.bitnum2unpacker[xdacl] = 'unpack_fattr4_dacl'
-    nfs4lib.bitnum2packer[xdacl] = 'pack_fattr4_dacl'
-numbers(CHOICE, XDACL)
+numbers(CHOICE)
 
 def name(st):
     if isinstance(st, bool):
@@ -105,11 +104,14 @@ def sysctl(k, v):
     if rc != 0:
         print('FAILED sysctl %s=%s: %s' % (k, v, out))
 
-def session(tag, uid, gid, gids):
+def session(tag, uid, gid, gids, flags=0):
     c = nfs4client.NFS4Client(b'127.0.0.1', 2049, 1)
     c.set_cred(AuthSys().init_cred(uid=uid, gid=gid, name=b'x', gids=gids))
-    return c.new_client_session(b'd6-' + tag + stamp)
+    return c.new_client_session(b'd6-' + tag + stamp, flags=flags)
 root = session(b'root', 0, 0, [])
+# root again, with the flag: the acl and the dacl carry every ACE for it.
+sysctl('vfs.nfsv4.exchid_extwho', EXTWHO)
+rootx = session(b'rootx', 0, 0, [], EXTWHO)
 m1 = session(b'm1', 2001, 100, [3000])
 m2 = session(b'm2', 2002, 100, [3000])
 ZERO = stateid4(0, b'\0' * 12)
@@ -179,11 +181,11 @@ def put(s, fh, attrs):
 def setacl(s, fh, aces):
     return put(s, fh, {FATTR4_ACL: aces})
 def setx(fh, aces, flag=0):
-    st = put(root, fh, {XDACL: nfsacl41(flag, aces)})
+    st = put(rootx, fh, {FATTR4_DACL: nfsacl41(flag, aces)})
     if st != NFS4_OK:
-        t('set the ACL through the xdacl', st, NFS4_OK)
+        t('set the ACL through the dacl of a client with the flag', st, NFS4_OK)
 def truth(fh):
-    return get(root, fh, XDACL)
+    return get(rootx, fh, FATTR4_DACL)
 def mode(fh):
     return getattrs(root, fh, [FATTR4_MODE])[FATTR4_MODE]
 def chmod(fh, m, s=None):
@@ -201,7 +203,7 @@ def aclmode(m):
     rc, out = srv('LD_LIBRARY_PATH=/lib zfs set aclmode=%s %s/d' % (m, POOL))
     if rc != 0:
         print('FAILED zfs set aclmode=%s: %s' % (m, out))
-srv('sysctl -w vfs.nfsv4.xdacl=1; sysctl -w vfs.generic.acl_nfs4_extwho=0')
+srv('sysctl -w vfs.generic.acl_nfs4_extwho=0')
 B = mkdir(base)
 t('a directory to work in', isinstance(B, bytes), True)
 if not isinstance(B, bytes):
@@ -268,14 +270,13 @@ t('aca_bits SVTXOLD with vfs.zfs.acl_delete_old=1',
   v and ((v[0][0] >> BN['SVTXOLD']) & 1, (v[0][0] >> BN['SVTX']) & 1), (1, 0))
 t('INFMB defall without DELETE then', v and words(v[2], v[1][0])[6], 0)
 sysctl('vfs.zfs.acl_delete_old', 0)
-# Another number, before the xdacl's: both come, in the order of numbers.
+# Another number: the server's to set.
 sysctl('vfs.nfsv4.acl_choice_attr', 93)
-numbers(93, XDACL)
-v = getattrs(root, F, [93, XDACL])
-t('as 93, with the xdacl after it', isinstance(v, dict) and
-  sorted(v) == [93, XDACL], True)
+numbers(93)
+v = getattrs(root, F, [93, FATTR4_TYPE])
+t('as 93', isinstance(v, dict) and sorted(v) == [FATTR4_TYPE, 93], True)
 sysctl('vfs.nfsv4.acl_choice_attr', 94)
-numbers(CHOICE, XDACL)
+numbers(CHOICE)
 v = get(root, fh_of(path('d')), CHOICE)
 t('on another file system as well', v is not None, True)
 
@@ -336,28 +337,30 @@ for on in (0, 1):
     setx(F, [ace(b'OWNER_RIGHTS@', ACE4_READ_ACL)] + OPEN_EVERY)
     t('choice=%d: 124 ACEs and a kept OWNER_RIGHTS@' % on,
       setacl(root, F, many(124)), NFS4ERR_ACLST_POORFIT if on else NFS4ERR_NOSPC)
-    t('choice=%d: 124 ACEs through the xdacl' % on,
-      put(root, F, {XDACL: nfsacl41(0, many(124))}), NFS4_OK)
+    t('choice=%d: 124 ACEs through the dacl, by a client with the flag' % on,
+      put(rootx, F, {FATTR4_DACL: nfsacl41(0, many(124))}), NFS4_OK)
     t('choice=%d: 255 in a sacl' % on, put(root, F, {FATTR4_SACL:
       nfsacl41(0, [ace(b'EVERYONE@', RD, 0, AUDIT)] * 255)}),
       NFS4ERR_ACLST_TOOBIG if on else NFS4ERR_ATTRNOTSUPP)
 sysctl('vfs.nfsv4.acl_choice', 0)
 
 print('=== R1: an ACL of no ACEs takes the ACL away (5.2)')
-for attr in (FATTR4_ACL, FATTR4_DACL, XDACL):
+# The dacl of a client with the flag as -1.
+for attr in (FATTR4_ACL, FATTR4_DACL, -1):
     F = mkfile(base + [b'r1-%d' % attr], 0o640)
     setx(F, [ace(b'OWNER_RIGHTS@', ACE4_READ_ACL), ace(b'2001', RW)] +
          OPEN_EVERY)
     chmod(F, 0o640)
     val = [] if attr == FATTR4_ACL else nfsacl41(0, [])
-    t('set %d as nothing' % attr, put(root, F, {attr: val}), NFS4_OK)
+    t('set %d as nothing' % attr, put(rootx if attr < 0 else root, F,
+      {abs(attr) if attr > 0 else FATTR4_DACL: val}), NFS4_OK)
     a = truth(F)
     t('%d: the mode stays' % attr, mode(F), 0o640)
     t('%d: no named user is left' % attr,
       [e.who for e in a if e.who == b'2001'], [])
     t('%d: OWNER_RIGHTS@ stays where the acl and the dacl do not show it'
       % attr, [e.who for e in a if e.who == b'OWNER_RIGHTS@'],
-      [] if attr == XDACL else [b'OWNER_RIGHTS@'])
+      [] if attr < 0 else [b'OWNER_RIGHTS@'])
     t('%d: m1 cannot read it now' % attr,
       m1.compound([op.putfh(F), op.read(ZERO, 0, 10)]).status,
       NFS4ERR_ACCESS)
@@ -518,9 +521,9 @@ for w in (b'INTERACTIVE@', b'NETWORK@', b'DIALUP@', b'BATCH@',
 
 print('=== R15: CREATOR_OWNER@ and CREATOR_GROUP@ (8.4.3)')
 D = mkdir(base + [b'r15'], 0o777)
-t('not inherit-only', put(root, D, {XDACL: nfsacl41(0,
+t('not inherit-only', put(rootx, D, {FATTR4_DACL: nfsacl41(0,
   [ace(b'CREATOR_OWNER@', RW, FD)] + OPEN_EVERY)}), NFS4ERR_INVAL)
-t('on a file', put(root, F, {XDACL: nfsacl41(0,
+t('on a file', put(rootx, F, {FATTR4_DACL: nfsacl41(0,
   [ace(b'CREATOR_OWNER@', RW, FD | IO)] + OPEN_EVERY)}),
   NFS4ERR_ATTRNOTSUPP)
 t('the acl does not show them', setacl(root, D,
@@ -732,6 +735,6 @@ for old in (0, 1):
       if e.who == b'OWNER_RIGHTS@'], [ACE4_READ_ACL] if old else [m])
 sysctl('vfs.zfs.acl_mode_old', 0)
 
-srv('sysctl -w vfs.nfsv4.xdacl=0; sysctl -w vfs.generic.acl_nfs4_extwho=1')
+srv('sysctl -w vfs.nfsv4.exchid_extwho=0; sysctl -w vfs.generic.acl_nfs4_extwho=1')
 print('failures: %d' % fails)
 sys.exit(fails)

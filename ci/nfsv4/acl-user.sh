@@ -4,7 +4,7 @@
 # know owner_rights@ and ACL_TYPE_NFS4X.  On the stock kernel, while there
 # is a network.  PCX is the tree's _PC_ACL_NFS4X: its <sys/unistd.h> is
 # not put before the release's, which the release's headers go with.
-# ownerrights-xdacl.sh runs this again with the number read from the tree
+# ownerrights-exid.sh runs this again with the number read from the tree
 # and with aclraw.c, which the workflow does not send.
 #   acl-user.sh SRC [PCX]
 set -eu

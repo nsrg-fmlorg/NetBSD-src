@@ -12,16 +12,16 @@
 #
 # The workflow runs this three times: for 4.1, for 4.0, and for 4.0 again
 # as "inherit" after the tests of exclusive creates.  Those are the
-# control for ACL_TYPE_NFS4X and the xdacl, so the first sets the server
+# control for ACL_TYPE_NFS4X and the EXCHANGE_ID flag, so the first sets the server
 # as it was before them: the acl carries OWNER_RIGHTS@, and a create's ACL
 # is set as RFC 8881 s6.4.3 has it.  The second goes on to
-# ownerrights-xdacl.sh, in a step with no time limit of its own.  The
-# third leaves the server with its switches as they come and the xdacl
-# served, for the FreeBSD client that the workflow runs next, and
+# ownerrights-exid.sh, in a step with no time limit of its own.  The
+# third leaves the server with its switches as they come, for the FreeBSD
+# client that the workflow runs next, and
 # ownerrights-truth.sh running for it.
 OUT=$1
 VERS=${VERS:-4.1}
-[ -n "${2:-}" ] || ssh netbsd 'sysctl -w vfs.generic.acl_nfs4_extwho=1; sysctl -w vfs.nfsv4.create_acl_asgiven=1; sysctl -w vfs.nfsv4.xdacl=0'
+[ -n "${2:-}" ] || ssh netbsd 'sysctl -w vfs.generic.acl_nfs4_extwho=1; sysctl -w vfs.nfsv4.create_acl_asgiven=1'
 LOG=$OUT/ownerrights-linux-$VERS${2:+-$2}.txt
 sudo apt-get install -y -q nfs-common nfs4-acl-tools attr rsync vim-tiny >/dev/null 2>&1
 sudo modprobe nfs || {
@@ -156,8 +156,8 @@ area() { # dir label extra-aces
 	sudo umount $m
 } 2>&1 | tee "$LOG"
 if [ -z "${2:-}" ] && [ "$VERS" = 4.0 ]; then
-	sh ci/nfsv4/ownerrights-xdacl.sh "$OUT"
+	sh ci/nfsv4/ownerrights-exid.sh "$OUT"
 elif [ "${2:-}" = inherit ]; then
-	ssh netbsd 'sysctl -w vfs.generic.acl_nfs4_extwho=0; sysctl -w vfs.nfsv4.create_acl_asgiven=0; sysctl -w vfs.nfsv4.xdacl=1
+	ssh netbsd 'sysctl -w vfs.generic.acl_nfs4_extwho=0; sysctl -w vfs.nfsv4.create_acl_asgiven=0
 	    nohup sh /var/tmp/nfsv4/ownerrights-truth.sh /tank/x/or </dev/null >/dev/null 2>&1 &'
 fi

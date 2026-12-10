@@ -83,7 +83,17 @@ cat >/etc/exports <<EOF
 EOF
 grep -q '^rpcbind=YES' /etc/rc.conf || echo rpcbind=YES >>/etc/rc.conf
 /etc/rc.d/rpcbind onestart || :
-/usr/sbin/mountd
+# The tree's mountd, for what the tree adds to exports(5) (-extwho), built
+# here against the release's headers with the export flags they lack
+# taken from the tree's <sys/fstypes.h>.  The release's where it fails.
+MOUNTD=/usr/sbin/mountd
+if [ -f "$D/mountd/mountd.c" ]; then
+	F=$(awk '$1 == "#define" && $2 ~ /^MNT_EXEXTWHO/ { printf " -D%s=%s", $2, $3 }' "$D/mountd/fstypes.h")
+	echo "mountd of the tree, with$F"
+	(cd "$D/mountd" && cc -O2 $F -o mountd mountd.c get_net.c -lutil) &&
+	    MOUNTD=$D/mountd/mountd
+fi
+$MOUNTD
 sleep 2
 
 cd "$D"

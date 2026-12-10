@@ -116,6 +116,7 @@ jobs:
             bin/getfacl
             lib/libc/posix1e
             sys/sys
+            usr.sbin/mountd
       - run: sh ci/nfsv4/apt-mirror.sh
       - uses: actions/download-artifact@v4
         with:
@@ -153,6 +154,8 @@ jobs:
       - run: |
           tar -C out -cf - modules | ssh netbsd 'mkdir -p /var/tmp/nfsv4 && tar -C /var/tmp/nfsv4 -xf -'
           scp ci/nfsv4/in-vm.sh ci/nfsv4/nfsv4d.c ci/nfsv4/lockhold.c ci/nfsv4/nfs3tcp.c ci/nfsv4/udp41.c ci/nfsv4/restart.sh netbsd:/var/tmp/nfsv4/
+          ssh netbsd 'mkdir -p /var/tmp/nfsv4/mountd'
+          scp usr.sbin/mountd/mountd.c usr.sbin/mountd/get_net.c usr.sbin/mountd/mountd.h usr.sbin/mountd/pathnames.h sys/sys/fstypes.h netbsd:/var/tmp/nfsv4/mountd/
           ssh netbsd 'sh /var/tmp/nfsv4/in-vm.sh'
       - name: Tunnel to the server
         run: |
@@ -386,6 +389,35 @@ jobs:
           echo '--- the same files, from the Linux client afterwards'
           sudo mount -t nfs -o vers=4.1,proto=tcp,port=2049,addr=127.0.0.1,clientaddr=127.0.0.1,sec=sys 127.0.0.1:/tank/x /mnt/or &&
           { for f in /mnt/or/or/f /mnt/or/or/g; do echo "$f"; nfs4_getfacl $f; done; sudo umount /mnt/or; } 2>&1 | tee -a out/ownerrights-freebsd.txt
+      # The release after it, as another old client (it sets no flag at
+      # EXCHANGE_ID).  The first VM goes, for the second to have its name.
+      - name: The FreeBSD 15.0 VM off
+        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          ssh freebsd 'shutdown -p now' || true
+          sleep 30
+          pkill -f 'ssh -f -N -o ExitOnForwardFailure=yes -R 2049' || true
+      - name: A FreeBSD 15.1 VM, as the third client
+        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        continue-on-error: true
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: '15.1'
+          copyback: false
+          sync: no
+          run: uname -a
+      - name: OWNER_RIGHTS@ from the FreeBSD 15.1 client
+        id: or_fbsd151
+        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          ssh -f -N -o ExitOnForwardFailure=yes -R 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          scp ci/nfsv4/ownerrights-freebsd.sh freebsd:/tmp/
+          ssh freebsd 'sh /tmp/ownerrights-freebsd.sh' 2>&1 | tee out/ownerrights-freebsd-15.1.txt
       - name: Owners
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' owner '))
         run: |
@@ -470,8 +502,8 @@ jobs:
       - name: The OWNER_RIGHTS@ steps must have finished
         if: always() && ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
         run: |
-          echo "linux=${{ steps.or_linux.outcome }} local=${{ steps.or_local.outcome }} draft06=${{ steps.or_d6.outcome }} excl=${{ steps.or_excl.outcome }} freebsd=${{ steps.or_fbsd.outcome }}"
-          for o in "${{ steps.or_linux.outcome }}" "${{ steps.or_local.outcome }}" "${{ steps.or_d6.outcome }}" "${{ steps.or_excl.outcome }}" "${{ steps.or_fbsd.outcome }}"; do
+          echo "linux=${{ steps.or_linux.outcome }} local=${{ steps.or_local.outcome }} draft06=${{ steps.or_d6.outcome }} excl=${{ steps.or_excl.outcome }} freebsd=${{ steps.or_fbsd.outcome }} freebsd15.1=${{ steps.or_fbsd151.outcome }}"
+          for o in "${{ steps.or_linux.outcome }}" "${{ steps.or_local.outcome }}" "${{ steps.or_d6.outcome }}" "${{ steps.or_excl.outcome }}" "${{ steps.or_fbsd.outcome }}" "${{ steps.or_fbsd151.outcome }}"; do
             [ "$o" = success ] || exit 1
           done
       - name: The Linux client must have had no failures
