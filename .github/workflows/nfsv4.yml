@@ -338,7 +338,8 @@ jobs:
         id: tools
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' tools '))
         continue-on-error: true
-        timeout-minutes: 10
+        # It took under a minute on 2026-12-10.
+        timeout-minutes: 2
         run: |
           scp ci/nfsv4/tools-local.sh netbsd:/var/tmp/nfsv4/
           ssh netbsd 'sh /var/tmp/nfsv4/tools-local.sh /var/tmp/aclsrc' 2>&1 | tee out/tools-local.txt
