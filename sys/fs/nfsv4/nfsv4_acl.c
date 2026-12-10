@@ -303,10 +303,14 @@ nfsv4_choice_put(XDR *x, struct vnode *vp)
 	/*
 	 * ACC4IN_INFMB, ace4maskinfo of 8.3.15 (L6353-6363).  needed is
 	 * what mode's r, w and x stand for (10.5); defall what is had
-	 * without an ACE (8.3.18): READ_ATTRIBUTES, READ_ACL and SYNCHRONIZE
-	 * as RFC 8881 s6.2.1.3.2 has them, and DELETE where deletion goes by
+	 * without an ACE (8.3.18), which the file system says
+	 * (_PC_ACL_NFS4_DEFALL): ZFS lets DELETE pass where deletion goes by
 	 * 8.3.20 (L7379-7385: an object whose ACL does not name DELETE may
-	 * be deleted, and the default is then to be reported).  defown, what
+	 * be deleted, and the default is then to be reported).  Where it
+	 * says nothing, as ffs, READ_ATTRIBUTES: VOP_GETATTR asks nothing,
+	 * VOP_GETACL asks VREAD_ACL, a time set by the client asks
+	 * VWRITE_ATTRIBUTES, and genfs_can_access_acl_nfs4() leaves
+	 * SYNCHRONIZE to privilege.  draft06.py measures it.  defown, what
 	 * the owner holds without one and OWNER_RIGHTS@ takes away (8.4.3),
 	 * is READ_ACL and WRITE_ACL.  The other rights the file system lets
 	 * the owner have that way (READ_ATTRIBUTES, WRITE_ATTRIBUTES,
@@ -319,8 +323,8 @@ nfsv4_choice_put(XDR *x, struct vnode *vp)
 	pool[n++] = CHOICE_VALID;				/* acmi_ofo */
 	pool[n++] = CHOICE_VALID;
 	pool[n++] = ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE;
-	pool[n++] = ACE4_READ_ATTRIBUTES | ACE4_READ_ACL | ACE4_SYNCHRONIZE |
-	    ((fsbits & 1U << ACC4BN_SVTX) != 0 ? ACE4_DELETE : 0);
+	pool[n++] = (uint32_t)acl_pathconf(vp, _PC_ACL_NFS4_DEFALL,
+	    ACE4_READ_ATTRIBUTES);
 	pool[n++] = ACE4_READ_ACL | ACE4_WRITE_ACL;
 	items[ACC4IN_INFMB][1] = n * 4 - items[ACC4IN_INFMB][0];
 	/*
