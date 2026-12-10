@@ -94,6 +94,11 @@ def t(what, got, want):
 def srv(cmd):
     r = subprocess.run(['ssh', 'netbsd', cmd], capture_output=True, text=True)
     return r.returncode, (r.stdout + r.stderr).strip()
+def srvsh(script, *args):
+    # A script for sh on the server, on its standard input: no quoting.
+    r = subprocess.run(['ssh', 'netbsd', 'sh', '-s', '--'] + list(args),
+                       input=script, capture_output=True, text=True)
+    return r.returncode, (r.stdout + r.stderr).strip()
 def sysctl(k, v):
     rc, out = srv('sysctl -w %s=%s' % (k, v))
     if rc != 0:
@@ -232,9 +237,7 @@ if v is not None:
         t('INFMB is an ace4maskinfo (8 words)', len(inf), 8)
         if len(inf) == 8:
             t('INFMB acmi_defown', inf[7], ACE4_READ_ACL | ACE4_WRITE_ACL)
-            t('INFMB acmi_defall',
-              inf[6], ACE4_READ_ATTRIBUTES | ACE4_READ_ACL |
-              ACE4_SYNCHRONIZE | ACE4_DELETE)
+            # acmi_defall: measured, in "C1: acmi_defall" below.
             t('INFMB acms_needed', inf[2],
               ACE4_READ_DATA | ACE4_WRITE_DATA | ACE4_EXECUTE)
             t('INFMB acmi_ofo takes the new mask bits',
@@ -262,8 +265,7 @@ sysctl('vfs.zfs.acl_delete_old', 1)
 v = get(root, F, CHOICE)
 t('aca_bits SVTXOLD with vfs.zfs.acl_delete_old=1',
   v and ((v[0][0] >> BN['SVTXOLD']) & 1, (v[0][0] >> BN['SVTX']) & 1), (1, 0))
-t('INFMB defall without DELETE then', v and words(v[2], v[1][0])[6],
-  ACE4_READ_ATTRIBUTES | ACE4_READ_ACL | ACE4_SYNCHRONIZE)
+t('INFMB defall without DELETE then', v and words(v[2], v[1][0])[6], 0)
 sysctl('vfs.zfs.acl_delete_old', 0)
 # Another number, before the xdacl's: both come, in the order of numbers.
 sysctl('vfs.nfsv4.acl_choice_attr', 93)
@@ -275,6 +277,49 @@ sysctl('vfs.nfsv4.acl_choice_attr', 94)
 numbers(CHOICE, XDACL)
 v = get(root, fh_of(path('d')), CHOICE)
 t('on another file system as well', v is not None, True)
+
+print('=== C1: acmi_defall, measured (8.3.15, 8.3.18)')
+# m1 is neither the owner (root) nor of the owning group, and the ACL of
+# the file names only OWNER@: what m1 can still do is what is had without
+# an ACE.  READ_ATTRIBUTES, READ_ACL, WRITE_ATTRIBUTES (a time set by the
+# client) and DELETE (the directory lets anyone delete) are tried.
+# SYNCHRONIZE is not seen over NFS; that the file systems do not give it
+# is read in their code (zfs_zaccess(), genfs_can_access_acl_nfs4()), so
+# it must not be in defall either.  Where deletion goes by RFC 8881's
+# table (no ACC4BN_SVTX), the directory alone lets m1 delete and DELETE
+# is not a default of the object, so it is not counted.
+sysctl('vfs.nfsv4.acl_choice', 1)
+def defall_measured(where, d):
+    D = mkdir(d)
+    if not isinstance(D, bytes):
+        t('%s: a directory' % where, D, NFS4_OK)
+        return
+    setacl(root, D, OPEN_EVERY)
+    F = mkfile(d + [b'f'], 0o644)
+    t('%s: the ACL of OWNER@ alone' % where,
+      setacl(root, F, [ace(b'OWNER@', ALL)]), NFS4_OK)
+    v = get(root, F, CHOICE)
+    if v is None or len(v[1]) != 6:
+        t('%s: ACL_Choice' % where, v, 'six items')
+        return
+    defall = words(v[2], v[1][0])[6]
+    svtx = (v[0][0] >> BN['SVTX']) & 1
+    got = 0
+    if isinstance(getattrs(m1, F, [FATTR4_MODE, FATTR4_SIZE]), dict):
+        got |= ACE4_READ_ATTRIBUTES
+    if isinstance(getattrs(m1, F, [FATTR4_ACL]), dict):
+        got |= ACE4_READ_ACL
+    if put(m1, F, {FATTR4_TIME_MODIFY_SET: settime4(SET_TO_CLIENT_TIME4,
+           nfstime4(1700000000, 0))}) == NFS4_OK:
+        got |= ACE4_WRITE_ATTRIBUTES
+    if remove(m1, d + [b'f']) == NFS4_OK and svtx:
+        got |= ACE4_DELETE
+    print('       %s: measured %#x, defall %#x, SVTX %d' %
+          (where, got, defall, svtx))
+    t('%s: acmi_defall is what was measured' % where, hex(defall), hex(got))
+defall_measured('ZFS', base + [b'defall'])
+defall_measured('ffs', [b'export', b'acl', b'd6defall-' + stamp])
+sysctl('vfs.nfsv4.acl_choice', 0)
 
 print('=== C2: the errors of 5.3, only with ACL_Choice')
 def many(n):
@@ -521,6 +566,73 @@ for old in (0, 1):
            ace(b'EVERYONE@', ACE4_READ_DATA | ACE4_WRITE_DATA)])
     t('old=%d: OWNER@ denied w, EVERYONE@ rw' % old, oct(mode(F)),
       oct(0o466 if old else 0o444))
+sysctl('vfs.zfs.acl_mode_old', 0)
+
+print('=== R17: chmod reads back, vfs.zfs.acl_mode_old 0, 1, 2 (10.5, 10.7)')
+# RFC 8881 6.4.1.1: the mode set is the mode read.  0 (the default) has
+# 10.5 only where an ACL is set, 1 the computation of before, 2 10.5
+# everywhere, which does not read back (chmod 070 gives 000).
+def chmods(fh, owners=None):
+    bad = []
+    for m in range(512):
+        ops = [op.putfh(fh), op.setattr(ZERO, {FATTR4_MODE: m})]
+        if owners:
+            ops.append(op.setattr(ZERO, {FATTR4_OWNER: owners[m % 2]}))
+        r = root.compound(ops + [op.getattr(nfs4lib.list2bitmap(
+            [FATTR4_MODE]))])
+        if r.status != NFS4_OK:
+            bad.append((m, name(r.status)))
+        elif r.resarray[-1].obj_attributes[FATTR4_MODE] & 0o777 != m:
+            bad.append((m, oct(r.resarray[-1].obj_attributes[FATTR4_MODE])))
+    return bad
+LOCAL = r'''
+f=$1; n=0; m=0; c=$2
+while [ $m -lt 512 ]; do
+	o=$(printf %o $m)
+	chmod $o "$f" || n=$((n + 1))
+	[ -z "$c" ] || chown $((2001 + m % 2)) "$f"
+	[ "$(stat -f %Lp "$f")" = "$o" ] || n=$((n + 1))
+	m=$((m + 1))
+done
+echo $n
+'''
+for old in (0, 1, 2):
+    sysctl('vfs.zfs.acl_mode_old', old)
+    res = []
+    for ds, aces, owners in (('x', None, None), ('x', 'named', None),
+                             ('x', None, 'chown'), ('d', None, None)):
+        what = '%s%s%s' % ('aclmode=passthrough' if ds == 'x' else
+                           'aclmode=discard', ', a named ACE' if aces else '',
+                           ', and a chown' if owners else '')
+        p = path(ds, 'd6r17-%s-%d-%s%s' % (stamp.decode(), old,
+                 aces or '', owners or ''))
+        F = mkfile(p, 0o644)
+        if aces:
+            setacl(root, F, [ace(b'2002', RW), ace(b'OWNER@', ALL),
+                             ace(b'EVERYONE@', RD)])
+        bad = chmods(F, [b'2001', b'2002'] if owners else None)
+        lp = '/' + b'/'.join(p).decode() + '.l'
+        rc, out = srvsh('touch "$1"; chmod 644 "$1"; [ -z "$2" ] || '
+                        'setfacl -m user:2002:rw-p----------:-------:allow '
+                        '"$1"', lp, aces or '')
+        if rc != 0:
+            print('       local file: %s' % out)
+        rc, out = srvsh(LOCAL, lp, 'c' if owners else '')
+        print('       old=%d %s: NFS %d differ %s, local %s' %
+              (old, what, len(bad), bad[:6], out))
+        res.append((what, len(bad), out))
+    for what, nbad, out in res:
+        if old == 2:
+            # Recorded, not wanted: 10.5 over the ACL a chmod makes.
+            print('       old=2 %s: %d of 512 do not read back over NFS, '
+                  '%s locally' % (what, nbad, out))
+        else:
+            t('old=%d %s: over NFS, chmods that do not read back' %
+              (old, what), nbad, 0)
+            t('old=%d %s: locally, the same' % (old, what), out, '0')
+    if old == 2:
+        t('old=2: 10.5 over a chmod does not always read back',
+          res[0][1] > 0, True)
 sysctl('vfs.zfs.acl_mode_old', 0)
 
 print('=== R18: aclmode=full (10.7.1)')

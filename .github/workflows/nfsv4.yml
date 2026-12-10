@@ -40,7 +40,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 70
     outputs:
       tests: ${{ steps.select.outputs.tests }}
     steps:
