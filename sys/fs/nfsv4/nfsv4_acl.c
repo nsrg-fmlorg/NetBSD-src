@@ -1189,11 +1189,17 @@ nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred,
 	 * any ACL set through them.
 	 */
 	cnt = acl->acl_cnt;
+	/*
+	 * The mode is read under the lock the ACL is set under.  Read under
+	 * a lock of its own, a chmod from another client in between was
+	 * undone: the ACL of the mode before it was set, and the file system
+	 * computed that mode from it again.
+	 */
+	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
 	if (cnt == 0) {
-		vn_lock(vp, LK_SHARED | LK_RETRY);
 		error = VOP_GETATTR(vp, &va, lwp0.l_cred);
-		VOP_UNLOCK(vp);
 		if (error != 0) {
+			VOP_UNLOCK(vp);
 			acl_free(acl);
 			return nfsv4_errno(error);
 		}
@@ -1203,7 +1209,6 @@ nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred,
 	 * The acl and the dacl as ACL_TYPE_NFS4, under which the file
 	 * system keeps the ACEs that those two do not show.
 	 */
-	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
 	error = VOP_SETACL(vp, c->c_xs.xs_xdacl ? ACL_TYPE_NFS4X :
 	    ACL_TYPE_NFS4, acl, aclcred);
 	VOP_UNLOCK(vp);
