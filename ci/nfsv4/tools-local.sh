@@ -15,6 +15,10 @@ L=$(ls "$P"/*.c | grep -v /acl_compat.c)
 cc $CF -o "$W/cp" "$S"/bin/cp/*.c $L >"$W/cp.log" 2>&1 ||
     { grep -n 'error' "$W/cp.log" | head -20; echo "unexpected: cp not built"; exit 1; }
 G=$W/getfacl; SF=$W/setfacl; C=$W/cp
+# The members of ownerrights-linux.sh, which "only=tools" does not run.
+id m1 >/dev/null 2>&1 || { groupadd -g 3000 proj; groupadd -g 3001 solo
+	useradd -u 2001 -g 100 -G proj,solo m1; useradd -u 2002 -g 100 -G proj m2
+	useradd -u 2003 -g 100 out; }
 uname -v | cut -c1-70
 ls -l $C
 U=0
