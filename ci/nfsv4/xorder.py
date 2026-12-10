@@ -46,6 +46,10 @@ S = {k: session(k.encode(), u, g[0], g) for k, (u, g) in USERS.items()}
 # APPEND_DATA, '-' READ_DATA.  inh N none, F file_inherit, I file_inherit
 # and inherit_only.
 W = ACE4_WRITE_DATA | ACE4_APPEND_DATA
+# What G0 gives everyone on the directory, for the creator to make a file:
+# a write to a directory is asked as ADD_FILE, ADD_SUBDIRECTORY and
+# DELETE_CHILD together.
+GM = W | ACE4_EXECUTE | ACE4_READ_DATA | ACE4_DELETE_CHILD
 EXT = ('CREATOR_OWNER@', 'CREATOR_GROUP@', 'OWNER_RIGHTS@')
 def to_ace(a):
     who, t, m, i = a
@@ -53,15 +57,15 @@ def to_ace(a):
             'I': ACE4_FILE_INHERIT_ACE | ACE4_INHERIT_ONLY_ACE}[i]
     if who == '3000':
         flag |= ACE4_IDENTIFIER_GROUP
-    mask = {'w': W, '-': ACE4_READ_DATA, 'g': W | ACE4_EXECUTE | ACE4_READ_DATA}[m]
+    mask = {'w': W, '-': ACE4_READ_DATA, 'g': GM}[m]
     typ = ACE4_ACCESS_ALLOWED_ACE_TYPE if t == 'A' else ACE4_ACCESS_DENIED_ACE_TYPE
     return nfsace4(typ, flag, mask, who.encode())
 def from_ace(e):
     i = 'N'
     if e.flag & ACE4_FILE_INHERIT_ACE:
         i = 'I' if e.flag & ACE4_INHERIT_ONLY_ACE else 'F'
-    m = e.access_mask & (W | ACE4_EXECUTE | ACE4_READ_DATA)
-    m = {W: 'w', ACE4_READ_DATA: '-', W | ACE4_EXECUTE | ACE4_READ_DATA: 'g'}.get(m, hex(m))
+    m = e.access_mask & GM
+    m = {W: 'w', ACE4_READ_DATA: '-', GM: 'g'}.get(m, hex(m))
     t = 'A' if e.type == ACE4_ACCESS_ALLOWED_ACE_TYPE else 'D'
     return (e.who.decode(), t, m, i)
 def fmt(l):
@@ -173,15 +177,23 @@ def run_case(top, label, kind, Sx, N, mouth, changed):
     None for 'nothing', the list otherwise ([] for clear)."""
     print('### %s %s (model: %s)' % (label, kind, changed))
     print('  S %s' % fmt(Sx))
-    obj_dir = Sx[0] == G0
+    obj_dir = G0 in Sx
     if obj_dir:
         n[0] += 1
         d = mkdir(top, b'c-%d' % n[0])
-        fh = fh_of(d)
+        fh = fh_of(d) if isinstance(d, list) else None
+        if fh is None:
+            said('mkdir', d, NFS4_OK)
+            count(('set', kind), False)
+            return
         chown(fh, b'2000', b'3000')
     else:
         d = top
         fh = mkfile(S['p'], top, b'or')
+        if not isinstance(fh, bytes):
+            said('the owner makes the file', fh, NFS4_OK)
+            count(('set', kind), False)
+            return
         chown(fh, b'2000', b'3000')
     st = setacl(fh, XDACL, Sx)
     ok = said('S through the xdacl', st, NFS4_OK)

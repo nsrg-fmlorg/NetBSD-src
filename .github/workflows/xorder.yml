@@ -76,7 +76,7 @@ jobs:
       - name: The module with the fix
         run: |
           tar -C out -cf - modules/nfsv4.kmod | ssh netbsd 'tar -C /var/tmp/nfsv4 -xf - && cp /var/tmp/nfsv4/modules/nfsv4.kmod /stand/amd64/$(uname -r)/modules/nfsv4/ && sh /var/tmp/nfsv4/restart.sh'
-          ssh netbsd 'modstat nfsv4; cksum -a sha256 /stand/amd64/$(uname -r)/modules/nfsv4/nfsv4.kmod; sysctl -w vfs.nfsv4.xdacl=1; sysctl vfs.nfsv4 | grep -iE "lease|grace"'
+          ssh netbsd 'modstat nfsv4; cksum -a sha256 /stand/amd64/$(uname -r)/modules/nfsv4/nfsv4.kmod; sysctl -w vfs.nfsv4.xdacl=1; sysctl vfs.nfsv4 | grep -iE "lease|grace" || true'
           sha256sum out/modules/nfsv4.kmod
           # Past the grace period of the restart, for the OPENs.
           sleep 120

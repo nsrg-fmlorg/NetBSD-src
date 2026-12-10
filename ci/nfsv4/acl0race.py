@@ -40,6 +40,25 @@ if r.status != NFS4_OK:
 fh = r.resarray[-1].object
 close_file(b, fh, r.resarray[-2].stateid)
 
+def mode():
+    r = b.compound([op.putfh(fh), op.getattr(nfs4lib.list2bitmap([FATTR4_MODE]))])
+    return r.resarray[-1].obj_attributes[FATTR4_MODE]
+def empty(s):
+    return s.compound([op.putfh(fh), op.setattr(ZERO, {FATTR4_DACL: nfsacl41(0, [])})]).status
+# The control, one client alone: the modes an empty ACL keeps as they are.
+# Only those can tell a chmod lost from what the empty ACL does anyway.
+MODES = []
+for m in (0o640, 0o604, 0o660, 0o606, 0o620, 0o602, 0o644, 0o600, 0o664, 0o622):
+    b.compound([op.putfh(fh), op.setattr(ZERO, {FATTR4_MODE: m})])
+    st = empty(b)
+    got = mode() & 0o7777
+    print('alone: mode %o, then an empty ACL (%s): %o%s' % (m, st, got,
+          '' if got == m else '  (not kept, left out)'))
+    if got == m:
+        MODES.append(m)
+if len(MODES) < 2:
+    print('FAILED: fewer than two modes an empty ACL keeps'); sys.exit(0)
+
 done = [0]          # SETATTRs of A finished
 started = [0]       # SETATTRs of A begun
 errs = {}
@@ -47,17 +66,13 @@ stop = threading.Event()
 def client_a():
     while not stop.is_set():
         started[0] += 1
-        st = a.compound([op.putfh(fh), op.setattr(ZERO, {FATTR4_DACL: nfsacl41(0, [])})]).status
+        st = empty(a)
         if st != NFS4_OK:
             errs[st] = errs.get(st, 0) + 1
         done[0] += 1
 th = threading.Thread(target=client_a)
 th.start()
 
-def mode():
-    r = b.compound([op.putfh(fh), op.getattr(nfs4lib.list2bitmap([FATTR4_MODE]))])
-    return r.resarray[-1].obj_attributes[FATTR4_MODE]
-MODES = [0o640, 0o604, 0o660, 0o606, 0o620, 0o602]
 lost = berr = 0
 t0 = time.time()
 for i in range(ROUNDS):
