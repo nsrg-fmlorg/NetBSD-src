@@ -143,6 +143,12 @@ typedef struct fhandle	fhandle_t;
 #define	MNT_EXKERB	0x00000800	/* exported with Kerberos uid mapping */
 #define	MNT_EXNORESPORT	0x08000000	/* don't enforce reserved ports (NFS) */
 #define	MNT_EXPUBLIC	0x10000000	/* public export (WebNFS) */
+/*
+ * Of an export's flags only, never of mnt_flag: the bits are those of
+ * MNT_RELOAD and MNT_FORCE, which are of mount(2)'s flags only.
+ */
+#define	MNT_EXEXTWHOOLD	0x00040000	/* NFSv4 client as of RFC 8881 ACEs */
+#define	MNT_EXEXTWHONEW	0x00080000	/* NFSv4 client of extended who */
 
 #define	__MNT_EXPORTED_FLAGS \
 	{ MNT_EXRDONLY,		1,	"exported read-only" }, \

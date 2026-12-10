@@ -347,19 +347,9 @@
 #define	FATTR4_MODE_SET_MASKED	74	/* RFC 8881 s6.2.5, Table 5 */
 #define	FATTR4_SUPPATTR_EXCLCREAT	75	/* RFC 8881 s5.8.1.14 */
 #define	FATTR4_FS_CHARSET_CAP	76	/* RFC 8881 s5.8.2.11 */
-/*
- * xdacl: the dacl with every ACE in it, those of the special identifiers
- * that RFC 8881 s6.2.1.5 does not list among them; the acl and the dacl
- * leave those out.  An nfsacl41, RFC 8881 s6.4.3.2.  It is of no RFC or
- * draft, and the number is a placeholder that nothing has assigned: this
- * is only what vfs.nfsv4.xdacl_attr starts as, and nothing is sent or
- * taken under it unless vfs.nfsv4.xdacl is set.  See nfsv4_acl.c.
- */
-#ifndef FATTR4_XDACL
-#define	FATTR4_XDACL		95
-#endif
-#define	FATTR4_XDACL_MIN	77	/* past what this server has */
-#define	FATTR4_XDACL_MAX	95	/* the last of three words */
+/* Numbers a placeholder below may be set to: past these, in three words */
+#define	FATTR4_TENTATIVE_MIN	77
+#define	FATTR4_TENTATIVE_MAX	95
 /*
  * ACL_Choice, draft-ietf-nfsv4-acls-update-06 5.9.1 (L2357-2372).  The
  * draft's 89 is taken by acl_trueform of draft-ietf-nfsv4-posix-acls,
@@ -601,6 +591,27 @@
 #define	EXCHGID4_FLAG_MASK_PNFS	0x00070000
 #define	EXCHGID4_FLAG_UPD_CONFIRMED_REC_A	0x40000000
 #define	EXCHGID4_FLAG_CONFIRMED_R	0x80000000
+#define	EXCHGID4_FLAG_SUPP_FENCE_OPS	0x00000004	/* RFC 7862 s14.1.1 */
+/* Every bit an RFC has given eia_flags or eir_flags. */
+#define	EXCHGID4_FLAGS_ASSIGNED	\
+	(EXCHGID4_FLAG_SUPP_MOVED_REFER | EXCHGID4_FLAG_SUPP_MOVED_MIGR | \
+	 EXCHGID4_FLAG_SUPP_FENCE_OPS | EXCHGID4_FLAG_BIND_PRINC_STATEID | \
+	 EXCHGID4_FLAG_MASK_PNFS | EXCHGID4_FLAG_UPD_CONFIRMED_REC_A | \
+	 EXCHGID4_FLAG_CONFIRMED_R)
+/*
+ * EXCHGID4_FLAG_SUPP_EXT_WHO: the client takes and gives, in the acl and
+ * the dacl, the ACEs of special identifiers that RFC 8881 s6.2.1.5 does
+ * not list (OWNER_RIGHTS@, CREATOR_OWNER@ and CREATOR_GROUP@ of
+ * draft-ietf-nfsv4-acls-update-06), and a server that sets it in
+ * eir_flags shows and sets those ACEs there for the client ID.  The flags
+ * are for client and server to "inform each other of their capabilities"
+ * (RFC 8881 s18.35.3), and RFC 8178 s4.2 allows a bit to be added.  It is
+ * of no RFC or draft, and the bit is a placeholder that nothing has
+ * assigned: what vfs.nfsv4.exchid_extwho is set to when it is used.
+ * Unset there (the default) the bit is one this server does not know,
+ * NFS4ERR_INVAL (s18.35.3), which tells the client so (RFC 8178 s4.4.3).
+ */
+#define	EXCHGID4_FLAG_SUPP_EXT_WHO	0x00000800
 
 /* RFC 8881 s18.35.1, enum state_protect_how4 */
 #define	SP4_NONE		0

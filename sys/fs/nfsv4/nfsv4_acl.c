@@ -43,9 +43,9 @@
  * they were when one of the two is set: the file system does that for
  * ACL_TYPE_NFS4, see acl_nfs4_extwho in sys/kern/subr_acl_nfs4.c, which
  * also has the switch back to the RFC's reading.  A client that knows
- * them asks for the xdacl (nfsv4_proto.h), which is ACL_TYPE_NFS4X: which
- * attribute is used says what the client understands, as RFC 8881
- * s6.4.3.2 has the acl say of automatic inheritance.
+ * them says so by EXCHGID4_FLAG_SUPP_EXT_WHO at EXCHANGE_ID (nfsv4_proto.h),
+ * and for its client ID the two are ACL_TYPE_NFS4X, every ACE as given;
+ * see nfsv4_extwho().
  */
 
 #include <sys/cdefs.h>
@@ -61,6 +61,7 @@ __KERNEL_RCSID(0, "$NetBSD$");
 #include <sys/vnode.h>
 
 #include <fs/nfsv4/nfsv4_var.h>
+#include <fs/nfsv4/nfsv4_state.h>
 
 /* s6.2.1.3 and <sys/acl.h>.  The two number the same rights differently. */
 static const struct {
@@ -155,48 +156,51 @@ nfsv4_acl_type_all(struct vnode *vp)
 }
 
 /*
- * vfs.nfsv4.xdacl, from the option NFSV4_XDACL (see the module's
- * Makefile), and vfs.nfsv4.xdacl_attr.  The xdacl is not of any RFC, and
- * its number is not assigned, so it is off unless asked for: the number
- * then means nothing here, as any other this server does not know.  The
- * number is to be changed only while nothing is being served, to follow
- * what the clients are set to if FATTR4_XDACL comes to mean something
- * else.
+ * vfs.nfsv4.exchid_extwho, from the option NFSV4_EXCHID_EXTWHO: the bit
+ * of EXCHGID4_FLAG_SUPP_EXT_WHO (nfsv4_proto.h), which no RFC assigns, or
+ * 0 for none.  0 unless asked for: the bit is then not defined here, and
+ * an EXCHANGE_ID with it is NFS4ERR_INVAL (RFC 8881 s18.35.3).  A client
+ * ID made while it was set keeps what it said.
  */
-#ifdef NFSV4_XDACL
-int nfsv4_xdacl = 1;
-#else
-int nfsv4_xdacl = 0;
+#ifndef NFSV4_EXCHID_EXTWHO
+#define	NFSV4_EXCHID_EXTWHO	0
 #endif
-int nfsv4_xdacl_attr = FATTR4_XDACL;
+CTASSERT((NFSV4_EXCHID_EXTWHO & EXCHGID4_FLAGS_ASSIGNED) == 0);
+CTASSERT((NFSV4_EXCHID_EXTWHO & (NFSV4_EXCHID_EXTWHO - 1)) == 0);
+uint32_t nfsv4_exchid_extwho = NFSV4_EXCHID_EXTWHO;
 
-/* The bit of the xdacl in the third word of a bitmap4, or none. */
-uint32_t
-nfsv4_xdacl_w2(void)
+/*
+ * Whether the acl and the dacl carry, for this request, the ACEs of the
+ * special identifiers that RFC 8881 s6.2.1.5 does not list.  The export
+ * says so first (-extwho=new or -extwho=old in exports(5), for the hosts
+ * of that line), so that an administrator can tell a client apart that
+ * says the wrong thing, or nothing; otherwise the client ID does, by
+ * EXCHGID4_FLAG_SUPP_EXT_WHO.  4.0 has no EXCHANGE_ID, and is old.
+ */
+bool
+nfsv4_extwho(const struct nfsv4_compound *c, int exflags)
 {
-	int n = nfsv4_xdacl_attr;
 
-	if (nfsv4_xdacl == 0 || n < FATTR4_XDACL_MIN || n > FATTR4_XDACL_MAX)
-		return 0;
-	return 1U << (n - 64);
+	if ((exflags & MNT_EXEXTWHONEW) != 0)
+		return true;
+	if ((exflags & MNT_EXEXTWHOOLD) != 0)
+		return false;
+	return c->c_minor != 0 && c->c_client != NULL &&
+	    c->c_client->cl_extwho;
 }
 
 /*
- * Where the file system has ACEs for the xdacl to carry that the dacl
- * does not, and the dacl's aclflag4 is kept, which is also the xdacl's.
+ * The type the acl and the dacl are read as for this request: every ACE
+ * (nfsv4_acl_type_all()) where nfsv4_extwho(), and otherwise
+ * ACL_TYPE_NFS4, which leaves those ACEs out.  vp is not locked.
  */
-bool
-nfsv4_xdacl_supported(struct vnode *vp)
+acl_type_t
+nfsv4_acl_type(const struct nfsv4_compound *c, int exflags,
+    struct vnode *vp)
 {
-	register_t v;
-	int error;
 
-	if (nfsv4_xdacl_w2() == 0 || !nfsv4_dacl_supported(vp))
-		return false;
-	vn_lock(vp, LK_SHARED | LK_RETRY);
-	error = VOP_PATHCONF(vp, _PC_ACL_NFS4X, &v);
-	VOP_UNLOCK(vp);
-	return error == 0 && v > 0;
+	return nfsv4_extwho(c, exflags) ? nfsv4_acl_type_all(vp) :
+	    ACL_TYPE_NFS4;
 }
 
 /*
@@ -221,11 +225,8 @@ nfsv4_choice_w2(void)
 {
 	int n = nfsv4_acl_choice_attr;
 
-	if (nfsv4_acl_choice == 0 || n < FATTR4_XDACL_MIN ||
-	    n > FATTR4_XDACL_MAX)
-		return 0;
-	/* Not on the number the xdacl is served as. */
-	if (nfsv4_xdacl_w2() == 1U << (n - 64))
+	if (nfsv4_acl_choice == 0 || n < FATTR4_TENTATIVE_MIN ||
+	    n > FATTR4_TENTATIVE_MAX)
 		return 0;
 	return 1U << (n - 64);
 }
@@ -385,8 +386,7 @@ nfsv4_choice_put(XDR *x, struct vnode *vp)
 
 /*
  * The ACL of vp, to be given to acl_free(), or an NFS4ERR_.  type is
- * ACL_TYPE_NFS4 for the acl and the dacl and ACL_TYPE_NFS4X for the
- * xdacl.
+ * what nfsv4_acl_type() says for the acl and the dacl.
  */
 uint32_t
 nfsv4_acl_get(struct vnode *vp, acl_type_t type, kauth_cred_t cred,
@@ -653,22 +653,22 @@ acl_parse_aces(XDR *x, uint32_t flavor, struct acl **aclp, bool dacl,
 }
 
 uint32_t
-nfsv4_acl_parse(XDR *x, uint32_t flavor, struct acl **aclp, bool choice)
+nfsv4_acl_parse(XDR *x, uint32_t flavor, struct acl **aclp, bool ext,
+    bool choice)
 {
 
-	return acl_parse_aces(x, flavor, aclp, false, acl_nfs4_extwho != 0,
-	    choice);
+	return acl_parse_aces(x, flavor, aclp, false,
+	    ext || acl_nfs4_extwho != 0, choice);
 }
 
 /*
  * An fattr4_dacl, RFC 8881 s6.2.2: ALLOW and DENY only, which is all
  * acl_parse_aces() takes; aclflag4 bits that s6.4.3.2 does not define
- * "must be cleared", so are NFS4ERR_INVAL.  The xdacl is the same but
- * for the who it may have.
+ * "must be cleared", so are NFS4ERR_INVAL.  ext as nfsv4_acl_parse().
  */
 uint32_t
 nfsv4_dacl_parse(XDR *x, uint32_t flavor, struct acl **aclp,
-    uint32_t *flagsp, bool xdacl, bool choice)
+    uint32_t *flagsp, bool ext, bool choice)
 {
 
 	if (!xdr_u_int32_t(x, flagsp))
@@ -676,7 +676,7 @@ nfsv4_dacl_parse(XDR *x, uint32_t flavor, struct acl **aclp,
 	if ((*flagsp & ~ACL4_FLAGS) != 0)
 		return NFS4ERR_INVAL;
 	return acl_parse_aces(x, flavor, aclp, true,
-	    xdacl || acl_nfs4_extwho != 0, choice);
+	    ext || acl_nfs4_extwho != 0, choice);
 }
 
 /*
@@ -1089,7 +1089,7 @@ acl_hands_down(struct vnode *dvp, bool isdir, bool locked)
  * them out of that by choosing how to create.  So, off, which is
  * deliberately not the RFC's SHOULD NOT:
  *
- * - a CREATE or OPEN that gives an ACL (acl, dacl or xdacl) is refused,
+ * - a CREATE or OPEN that gives an ACL (acl or dacl) is refused,
  *   and what it made removed, when the creator may not set an ACL on what
  *   was made: with OWNER_RIGHTS@ inherited, unless an ACE gives it
  *   WRITE_ACL or it is root.  The error is NFS4ERR_PERM, which RFC
@@ -1105,8 +1105,8 @@ acl_hands_down(struct vnode *dvp, bool isdir, bool locked)
  * On, both are as the RFC has them: the ACL of the call is set by the
  * server whatever was inherited, and that SETATTR may set the ACL too.
  * An ACL given as the acl or the dacl still leaves the inherited
- * OWNER_RIGHTS@ in place, as setting those always does; given as the
- * xdacl it is the whole ACL.  Elsewhere nothing differs.
+ * OWNER_RIGHTS@ in place, as setting those always does, but where
+ * nfsv4_extwho() it is the whole ACL.  Elsewhere nothing differs.
  */
 #ifdef NFSV4_CREATE_ACL_ASGIVEN
 int nfsv4_create_acl_asgiven = 1;
@@ -1134,7 +1134,7 @@ nfsv4_acl_create_ok(struct nfsv4_compound *c, struct vnode *dvp,
 	if (c->c_setacl == NULL || nfsv4_create_acl_asgiven != 0)
 		return NFS4_OK;
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	error = VOP_SETACL(vp, c->c_xs.xs_xdacl ? ACL_TYPE_NFS4X :
+	error = VOP_SETACL(vp, c->c_xs.xs_extwho ? ACL_TYPE_NFS4X :
 	    ACL_TYPE_NFS4, c->c_setacl, cred);
 	if (error != EPERM && error != EACCES) {
 		VOP_UNLOCK(vp);
@@ -1201,19 +1201,16 @@ nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred,
 	}
 	/*
 	 * The acl and the dacl as ACL_TYPE_NFS4, under which the file
-	 * system keeps the ACEs that those two do not show.
+	 * system keeps the ACEs that those two do not show, but for a
+	 * request of nfsv4_extwho().
 	 */
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	error = VOP_SETACL(vp, c->c_xs.xs_xdacl ? ACL_TYPE_NFS4X :
+	error = VOP_SETACL(vp, c->c_xs.xs_extwho ? ACL_TYPE_NFS4X :
 	    ACL_TYPE_NFS4, acl, aclcred);
 	VOP_UNLOCK(vp);
 	acl_free(acl);
-	if (error == 0) {
+	if (error == 0)
 		dacl_after_set(c, vp);
-		/* For attrsset, which has the third word from xs_did2. */
-		if (c->c_xs.xs_xdacl)
-			c->c_xs.xs_did2 |= nfsv4_xdacl_w2();
-	}
 	/* An ACL that cannot be stored, s6.2.1.2. */
 	if (error == EINVAL || error == EOPNOTSUPP)
 		return NFS4ERR_ATTRNOTSUPP;

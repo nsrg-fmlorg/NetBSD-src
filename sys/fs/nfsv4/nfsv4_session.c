@@ -607,13 +607,15 @@ nfsv4_op_exchange_id(struct nfsv4_compound *c, union nfsv4_args *a)
 	uint32_t flags = EXCHGID4_FLAG_SUPP_MOVED_REFER |
 	    EXCHGID4_FLAG_SUPP_MOVED_MIGR;
 	uint32_t seq, st, role;
+	/* The bit of EXCHGID4_FLAG_SUPP_EXT_WHO, or 0: not defined here */
+	uint32_t ext = nfsv4_exchid_extwho;
 	uint64_t id;
 	bool same_verf, same_uid, pnfs;
 	/* s2.10.5: the data server's own server owner, its own records */
 	bool ds = nfsv4_layout_ds_conn(c->c_rq->rq_so);
 
 	/* s18.35.3 */
-	if ((ea->flags & ~EXCHGID4_ARG_FLAGS) != 0)
+	if ((ea->flags & ~(EXCHGID4_ARG_FLAGS | ext)) != 0)
 		return NFS4ERR_INVAL;
 	/* s18.35.3: the others MUST be sent with RPCSEC_GSS. */
 	if (ea->how != SP4_NONE)
@@ -659,6 +661,14 @@ nfsv4_op_exchange_id(struct nfsv4_compound *c, union nfsv4_args *a)
 existing:
 		id = conf->cl_id;
 		seq = conf->cl_csseq + 1;
+		/*
+		 * Each EXCHANGE_ID tells the client's capabilities again,
+		 * s18.35.3, and an update may change them.
+		 */
+		if (ext != 0)
+			conf->cl_extwho = (ea->flags & ext) != 0;
+		if (ext != 0 && conf->cl_extwho)
+			flags |= ext;
 		/* The record's roles stay what they were made with. */
 		flags |= EXCHGID4_FLAG_CONFIRMED_R | (conf->cl_ds ?
 		    EXCHGID4_FLAG_USE_PNFS_DS : conf->cl_pnfs ?
@@ -690,6 +700,9 @@ existing:
 	n->cl_pflavor = c->c_rq->rq_flavor;
 	n->cl_pnfs = pnfs;
 	n->cl_ds = ds;
+	n->cl_extwho = ext != 0 && (ea->flags & ext) != 0;
+	if (n->cl_extwho)
+		flags |= ext;
 	flags |= role;
 	n->cl_idlen = ea->idlen;
 	memcpy(n->cl_idstr, ea->id, ea->idlen);

@@ -844,20 +844,21 @@ nfsv4_sysctl_ff_fence(SYSCTLFN_ARGS)
 	return 0;
 }
 
-/* Only where this server has no attribute; see nfsv4_proto.h. */
+/* One bit that no RFC gives eia_flags, or 0; see nfsv4_proto.h. */
 static int
-nfsv4_sysctl_xdacl_attr(SYSCTLFN_ARGS)
+nfsv4_sysctl_exchid_extwho(SYSCTLFN_ARGS)
 {
 	struct sysctlnode node = *rnode;
-	int error, v = nfsv4_xdacl_attr;
+	int error;
+	u_int v = nfsv4_exchid_extwho;
 
 	node.sysctl_data = &v;
 	error = sysctl_lookup(SYSCTLFN_CALL(&node));
 	if (error != 0 || newp == NULL)
 		return error;
-	if (v < FATTR4_XDACL_MIN || v > FATTR4_XDACL_MAX)
+	if ((v & (v - 1)) != 0 || (v & EXCHGID4_FLAGS_ASSIGNED) != 0)
 		return EINVAL;
-	nfsv4_xdacl_attr = v;
+	nfsv4_exchid_extwho = v;
 	return 0;
 }
 
@@ -872,7 +873,7 @@ nfsv4_sysctl_acl_choice_attr(SYSCTLFN_ARGS)
 	error = sysctl_lookup(SYSCTLFN_CALL(&node));
 	if (error != 0 || newp == NULL)
 		return error;
-	if (v < FATTR4_XDACL_MIN || v > FATTR4_XDACL_MAX)
+	if (v < FATTR4_TENTATIVE_MIN || v > FATTR4_TENTATIVE_MAX)
 		return EINVAL;
 	nfsv4_acl_choice_attr = v;
 	return 0;
@@ -1124,12 +1125,8 @@ nfsv4_sysctl_init(void)
 	    NULL, 0, &nfsv4_create_acl_asgiven, 0,
 	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
 	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
-	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "xdacl", SYSCTL_DESCR("Serve the xdacl attribute, which is of no RFC"),
-	    NULL, 0, &nfsv4_xdacl, 0,
-	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
-	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
-	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "xdacl_attr", SYSCTL_DESCR("Number of the xdacl attribute, a placeholder; not to be changed while serving"),
-	    nfsv4_sysctl_xdacl_attr, 0, NULL, 0,
+	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "exchid_extwho", SYSCTL_DESCR("EXCHANGE_ID flag of clients that know the extended who of ACEs, a placeholder; 0 for none"),
+	    nfsv4_sysctl_exchid_extwho, 0, NULL, 0,
 	    CTL_VFS, node->sysctl_num, CTL_CREATE, CTL_EOL);
 	sysctl_createv(&nfsv4_sysctllog, 0, NULL, NULL,
 	    CTLFLAG_PERMANENT | CTLFLAG_READWRITE, CTLTYPE_INT, "acl_choice", SYSCTL_DESCR("Serve the ACL_Choice attribute of a draft, and its errors"),

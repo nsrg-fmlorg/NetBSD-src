@@ -141,6 +141,7 @@ struct nfsv4_client {
 	bool		cl_reclaimed;	/* RECLAIM_COMPLETE was done, s18.51 */
 	bool		cl_pnfs;	/* USE_PNFS_MDS and _DS, RFC 8881 s13.1 */
 	bool		cl_ds;		/* of the data server's own owner */
+	bool		cl_extwho;	/* EXCHGID4_FLAG_SUPP_EXT_WHO, nfsv4_acl.c */
 	u_int		cl_nrevoked;	/* of st_revoked */
 	uint32_t	cl_csseq;	/* the CREATE_SESSION slot, s18.36.4 */
 	uint32_t	cl_csstatus;

@@ -29,7 +29,7 @@
 .\"
 .\"     @(#)exports.5	8.3 (Berkeley) 3/29/95
 .\"
-.Dd March 27, 2024
+.Dd December 11, 2026
 .Dt EXPORTS 5
 .Os
 .Sh NAME
@@ -280,6 +280,24 @@ option only makes sense in combination with the
 or
 .Fl webnfs
 flags.
+.It Fl extwho Ns Li = Ns Ar old | new
+(NFSv4)
+Whether the
+.Li acl
+and
+.Li dacl
+attributes carry, for the hosts of the line, the entries of the
+special identifiers that RFC 8881 does not list, such as
+.Li OWNER_RIGHTS@ .
+With
+.Ar new
+they are shown and set as given; with
+.Ar old
+they are left out, kept where they are when the ACL is set, and refused
+when given.
+Without the option, a client that set the flag of
+.Va vfs.nfsv4.exchid_extwho
+in its EXCHANGE_ID is new, and others, and NFSv4.0, are old.
 .El
 .Pp
 .Bf -symbolic
