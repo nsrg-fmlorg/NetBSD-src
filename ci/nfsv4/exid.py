@@ -62,7 +62,8 @@ def srv(cmd):
 def last(out):
     """The last line, but for what ssh says of the host key."""
     l = [x for x in out.splitlines() if not x.startswith('Warning: Permanently')]
-    return l[-1:]
+    return l[-1] if l else ''
+
 def srv_script(text):
     """A script run on the server as a file, not through ssh's quoting."""
     import tempfile
@@ -521,7 +522,7 @@ def unknown_bit():
         cur['vfs.nfsv4.exchid_extwho'] = None
     sysctl('vfs.nfsv4.exchid_extwho', BIT)
     rc, out = srv('sysctl -n vfs.nfsv4.exchid_extwho')
-    t('vfs.nfsv4.exchid_extwho as set', last(out), [str(BIT)])
+    t('vfs.nfsv4.exchid_extwho as set', last(out), str(BIT))
     print('##### 3: an update of the client ID, UPD_CONFIRMED_REC_A (s18.35.3)')
     s, st, f = connect(b'upd', 0, 0, [], True)
     d = base + [b'upd%s' % stamp]
@@ -582,7 +583,7 @@ showmount -e 127.0.0.1 | grep -c '^/tank/eb'
 grep -v '^/tank/eb' /etc/exports > /etc/exports.t; mv /etc/exports.t /etc/exports
 kill -HUP $(cat /var/run/mountd.pid); sleep 2
 """)
-    t('-extwho=sideways: the line is not exported', last(out), ['0'])
+    t('-extwho=sideways: the line is not exported', last(out), '0')
     for fs, wold, wnew in (('eo', False, False), ('en', True, True),
                            ('eh', False, True)):
         p = [b'tank', fs.encode(), b'f' + stamp]
