@@ -643,7 +643,7 @@ nfsv4_op_setattr(struct nfsv4_compound *c, union nfsv4_args *a)
 		if (st != NFS4_OK)
 			set = 0;
 		else {
-			st = nfsv4_acl_set(c, vp, cf->cf_cred, aclcred);
+			st = nfsv4_acl_set(c, vp, cf->cf_cred, aclcred, false);
 			if (st != NFS4_OK)
 				set &= ~(1ULL << FATTR4_ACL | 1ULL << FATTR4_DACL |
 				    1ULL << FATTR4_SACL);

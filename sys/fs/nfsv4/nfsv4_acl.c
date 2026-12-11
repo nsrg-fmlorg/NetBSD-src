@@ -1115,6 +1115,44 @@ int nfsv4_create_acl_asgiven = 0;
 #endif
 
 /*
+ * VOP_SETACL of an ACL that came in the acl or the dacl, vp locked
+ * exclusively.  For a client of nfsv4_extwho() it is the whole ACL.  For
+ * one that was not shown the entries of the special identifiers RFC 8881
+ * s6.2.1.5 does not list, they are put back here, where the file system
+ * has them (ACL_TYPE_NFS4X), by acl_nfs4_keep_extwho_ends(): one that
+ * came first stays first and one that came last stays last, and an ACL
+ * with one between two others may only be set again as it was shown,
+ * EACCES otherwise, the ACL as it was.  The file system's own
+ * ACL_TYPE_NFS4 keeps them by counting, which moves such an entry when an
+ * entry is added in front or taken out; that stays for the callers on the
+ * server itself, and for a create (ends false), where nothing was shown
+ * to the client and the ACL it gives goes in with what was inherited, as
+ * it did.  The ACL is read as the server, under the lock it is set under.
+ */
+static int
+nfsv4_setacl_given(struct nfsv4_compound *c, struct vnode *vp,
+    struct acl *acl, kauth_cred_t cred, bool ends)
+{
+	struct acl *old;
+	register_t v;
+	int error;
+
+	if (c->c_xs.xs_extwho)
+		return VOP_SETACL(vp, ACL_TYPE_NFS4X, acl, cred);
+	if (!ends || acl_nfs4_extwho != 0 ||
+	    VOP_PATHCONF(vp, _PC_ACL_NFS4X, &v) != 0 || v <= 0)
+		return VOP_SETACL(vp, ACL_TYPE_NFS4, acl, cred);
+	old = acl_alloc(KM_SLEEP);
+	error = VOP_GETACL(vp, ACL_TYPE_NFS4X, old, lwp0.l_cred);
+	if (error == 0)
+		error = acl_nfs4_keep_extwho_ends(old, acl);
+	acl_free(old);
+	if (error == 0)
+		error = VOP_SETACL(vp, ACL_TYPE_NFS4X, acl, cred);
+	return error;
+}
+
+/*
  * vp has just been made in dvp, which is locked, by the name in cnp; vp
  * is referenced and unlocked, and holds what it inherited.  If the CREATE
  * or OPEN gives an ACL and the creator may not set one on vp (no
@@ -1134,8 +1172,7 @@ nfsv4_acl_create_ok(struct nfsv4_compound *c, struct vnode *dvp,
 	if (c->c_setacl == NULL || nfsv4_create_acl_asgiven != 0)
 		return NFS4_OK;
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	error = VOP_SETACL(vp, c->c_xs.xs_extwho ? ACL_TYPE_NFS4X :
-	    ACL_TYPE_NFS4, c->c_setacl, cred);
+	error = nfsv4_setacl_given(c, vp, c->c_setacl, cred, false);
 	if (error != EPERM && error != EACCES) {
 		VOP_UNLOCK(vp);
 		return NFS4_OK;
@@ -1154,11 +1191,12 @@ nfsv4_acl_create_ok(struct nfsv4_compound *c, struct vnode *dvp,
  * Set the ACL that nfsv4_attr_parse() found, if it found one.  After the
  * mode, s6.4.1.3.  The file system derives the mode from it, s6.4.1.2,
  * and decides who may do this, by aclcred: the caller's, but for the
- * SETATTR after an EXCLUSIVE4 create (see nfsv4_op_setattr()).
+ * SETATTR after an EXCLUSIVE4 create (see nfsv4_op_setattr()).  create
+ * when it is the ACL of a create (nfsv4_acl_create()).
  */
 uint32_t
 nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred,
-    kauth_cred_t aclcred)
+    kauth_cred_t aclcred, bool create)
 {
 	uint32_t st0;
 
@@ -1199,14 +1237,9 @@ nfsv4_acl_set(struct nfsv4_compound *c, struct vnode *vp, kauth_cred_t cred,
 		}
 		acl_nfs4_sync_acl_from_mode(acl, va.va_mode, va.va_uid);
 	}
-	/*
-	 * The acl and the dacl as ACL_TYPE_NFS4, under which the file
-	 * system keeps the ACEs that those two do not show, but for a
-	 * request of nfsv4_extwho().
-	 */
+	/* The ACEs the acl and the dacl do not show: nfsv4_setacl_given(). */
 	vn_lock(vp, LK_EXCLUSIVE | LK_RETRY);
-	error = VOP_SETACL(vp, c->c_xs.xs_extwho ? ACL_TYPE_NFS4X :
-	    ACL_TYPE_NFS4, acl, aclcred);
+	error = nfsv4_setacl_given(c, vp, acl, aclcred, !create);
 	VOP_UNLOCK(vp);
 	acl_free(acl);
 	if (error == 0)
@@ -1251,7 +1284,7 @@ nfsv4_acl_create(struct nfsv4_compound *c, struct vnode *dvp,
 	if (given && nfsv4_create_acl_asgiven != 0 &&
 	    acl_hands_down(dvp, vp->v_type == VDIR, false))
 		aclcred = lwp0.l_cred;
-	st = nfsv4_acl_set(c, vp, cred, aclcred);
+	st = nfsv4_acl_set(c, vp, cred, aclcred, true);
 	if (st != NFS4_OK)
 		return st;
 	if (noattr)
