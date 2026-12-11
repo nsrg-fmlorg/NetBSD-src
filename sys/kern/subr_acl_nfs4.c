@@ -715,54 +715,80 @@ acl_nfs4_strip_extwho(struct acl *aclp)
 	aclp->acl_cnt = n;
 }
 
+static bool
+acl_nfs4_entry_same(const struct acl_entry *a, const struct acl_entry *b)
+{
+
+	return a->ae_tag == b->ae_tag && a->ae_id == b->ae_id &&
+	    a->ae_perm == b->ae_perm && a->ae_entry_type == b->ae_entry_type &&
+	    a->ae_flags == b->ae_flags;
+}
+
 /*
  * What setting aclp as ACL_TYPE_NFS4 makes of an object whose ACL is
  * oldaclp: aclp, with the entries of oldaclp that ACL_TYPE_NFS4 does not
- * show put back, each after as many of the others as it had before it, or
- * at the end if there are no longer that many.  An ACL read as
- * ACL_TYPE_NFS4 and set again unchanged is thus the ACL it was.  Where an
- * entry stood is counted and not looked for: the entry that was next to
- * it may be there twice, or changed, and guessing which one was meant is
- * what this is here to avoid.
+ * show put back.  Those that came before all the others go first, and
+ * those that came after all of them go last, as they were.  One that
+ * stood between two of the others has no such place in an ACL the caller
+ * changed: counted, the place moves with an entry added in front or one
+ * taken out, and an ACE that is evaluated where it stands (a creator's,
+ * or the mask of OWNER_RIGHTS@) then gives or takes what it did not
+ * before; looked for, the entry next to it may be there twice, or
+ * changed.  Such an ACL may only be set again as it is shown, which
+ * leaves it as it was; anything else is EACCES.
  *
- * ENOSPC if the result does not fit; aclp is then as it was.
+ * ENOSPC if the result does not fit.  aclp is as it was on an error.
  */
 int
 acl_nfs4_keep_extwho(const struct acl *oldaclp, struct acl *aclp)
 {
 	struct acl *res;
-	u_int i, j, k, n;
+	u_int i, j, first, last, n, shown;
 
+	/* The first and the last of the entries that are shown. */
+	first = last = oldaclp->acl_cnt;
 	for (j = n = 0; j < oldaclp->acl_cnt; j++) {
-		if (acl_nfs4_is_extwho(&oldaclp->acl_entry[j]))
+		if (acl_nfs4_is_extwho(&oldaclp->acl_entry[j])) {
 			n++;
+			continue;
+		}
+		if (first == oldaclp->acl_cnt)
+			first = j;
+		last = j;
 	}
 	if (n == 0)
 		return 0;
+	shown = oldaclp->acl_cnt - n;
+	for (j = first; shown != 0 && j < last; j++) {
+		if (!acl_nfs4_is_extwho(&oldaclp->acl_entry[j]))
+			continue;
+		/* Between two shown: only the ACL as shown. */
+		if (aclp->acl_cnt != shown)
+			return SET_ERROR(EACCES);
+		for (i = 0, j = 0; j < oldaclp->acl_cnt; j++) {
+			if (acl_nfs4_is_extwho(&oldaclp->acl_entry[j]))
+				continue;
+			if (!acl_nfs4_entry_same(&oldaclp->acl_entry[j],
+			    &aclp->acl_entry[i++]))
+				return SET_ERROR(EACCES);
+		}
+		aclp->acl_cnt = oldaclp->acl_cnt;
+		memcpy(aclp->acl_entry, oldaclp->acl_entry,
+		    oldaclp->acl_cnt * sizeof(oldaclp->acl_entry[0]));
+		return 0;
+	}
 	if (aclp->acl_cnt + n > ACL_MAX_ENTRIES)
 		return SET_ERROR(ENOSPC);
 
 	res = acl_alloc(KM_SLEEP);
 	res->acl_cnt = 0;
-	j = k = 0;
-	for (i = 0; i <= aclp->acl_cnt; i++) {
-		/*
-		 * Those that had i of the others before them; with aclp
-		 * at its end, all that are left.
-		 */
-		for (; j < oldaclp->acl_cnt; j++) {
-			if (acl_nfs4_is_extwho(&oldaclp->acl_entry[j])) {
-				res->acl_entry[res->acl_cnt++] =
-				    oldaclp->acl_entry[j];
-				continue;
-			}
-			if (k == i && i < aclp->acl_cnt)
-				break;
-			k++;
-		}
-		if (i < aclp->acl_cnt)
-			res->acl_entry[res->acl_cnt++] = aclp->acl_entry[i];
-	}
+	/* With none shown, all of them are first. */
+	for (j = 0; j < first; j++)
+		res->acl_entry[res->acl_cnt++] = oldaclp->acl_entry[j];
+	for (i = 0; i < aclp->acl_cnt; i++)
+		res->acl_entry[res->acl_cnt++] = aclp->acl_entry[i];
+	for (j = last + 1; shown != 0 && j < oldaclp->acl_cnt; j++)
+		res->acl_entry[res->acl_cnt++] = oldaclp->acl_entry[j];
 	aclp->acl_cnt = res->acl_cnt;
 	memcpy(aclp->acl_entry, res->acl_entry,
 	    res->acl_cnt * sizeof(res->acl_entry[0]));
