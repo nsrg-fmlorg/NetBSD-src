@@ -511,13 +511,13 @@ def unknown_bit():
           keys(g) if isinstance(g, list) else g, keys(S))
     sysctl('vfs.nfsv4.exchid_extwho', BIT)
     print('##### 3: what the setting takes')
-    for v in (3, 0x100, 0x4, 0x80000000, 0x40000000, 0x10000, BIT | 0x1000):
+    for v in (3, 0x100, 0x4, 0x80000000, 0x40000000, 0x10000, BIT | (BIT << 1)):
         rc, out = srv('sysctl -w vfs.nfsv4.exchid_extwho=%d' % v)
         t('vfs.nfsv4.exchid_extwho=0x%x refused' % v, rc != 0, True)
         cur['vfs.nfsv4.exchid_extwho'] = None
     sysctl('vfs.nfsv4.exchid_extwho', BIT)
     rc, out = srv('sysctl -n vfs.nfsv4.exchid_extwho')
-    t('vfs.nfsv4.exchid_extwho as set', out, str(BIT))
+    t('vfs.nfsv4.exchid_extwho as set', out.splitlines()[-1:], [str(BIT)])
     print('##### 3: an update of the client ID, UPD_CONFIRMED_REC_A (s18.35.3)')
     s, st, f = connect(b'upd', 0, 0, [], True)
     d = base + [b'upd%s' % stamp]
@@ -569,12 +569,16 @@ showmount -e 127.0.0.1 | grep tank/e
     rc, out = srv_script(script)
     print(out)
     t('the exports set up', rc, 0)
-    rc, out = srv("echo '/tank/bad -extwho=sideways' >> /etc/exports; "
-                  "kill -HUP $(cat /var/run/mountd.pid); sleep 1; "
-                  "grep 'Bad extwho' /var/log/messages | tail -1; "
-                  "grep -v '^/tank/bad' /etc/exports > /etc/exports.t; "
-                  "mv /etc/exports.t /etc/exports; kill -HUP $(cat /var/run/mountd.pid)")
-    t('-extwho=sideways is refused by mountd (%s)' % out[-60:], 'Bad extwho' in out, True)
+    # A word mountd does not take: the line is not exported.
+    rc, out = srv_script("""export LD_LIBRARY_PATH=/lib
+zfs list tank/eb >/dev/null 2>&1 || zfs create tank/eb
+echo '/tank/eb -maproot=root -noresvport -extwho=sideways' >> /etc/exports
+kill -HUP $(cat /var/run/mountd.pid); sleep 2
+showmount -e 127.0.0.1 | grep -c '^/tank/eb'
+grep -v '^/tank/eb' /etc/exports > /etc/exports.t; mv /etc/exports.t /etc/exports
+kill -HUP $(cat /var/run/mountd.pid); sleep 2
+""")
+    t('-extwho=sideways: the line is not exported', out.splitlines()[-1:], ['0'])
     for fs, wold, wnew in (('eo', False, False), ('en', True, True),
                            ('eh', False, True)):
         p = [b'tank', fs.encode(), b'f' + stamp]

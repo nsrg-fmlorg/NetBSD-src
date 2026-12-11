@@ -424,6 +424,12 @@ jobs:
           sleep 2
           scp ci/nfsv4/ownerrights-freebsd.sh freebsd:/tmp/
           ssh freebsd 'sh /tmp/ownerrights-freebsd.sh' 2>&1 | tee out/ownerrights-freebsd-15.1.txt
+      - name: The same VM on the FreeBSD kernel of the work, a client that sets the flag
+        id: or_fnew
+        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        continue-on-error: true
+        timeout-minutes: 25
+        run: sh ci/nfsv4/exid-freebsd-new-host.sh "$PWD/out"
       - name: Owners
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' owner '))
         run: |
