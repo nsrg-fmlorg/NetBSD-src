@@ -188,21 +188,20 @@ def getfacl(path):
 
 def keep(old, new):
     """What setting new through the acl or the dacl as an old client makes
-    of old: each ACE that was not shown goes after as many of the others
-    as it had before it.  Written apart from the kernel's."""
-    at = {}
-    k = 0
-    for e in old:
-        if ext(e):
-            at.setdefault(min(k, len(new)), []).append(e)
-        else:
-            k += 1
-    out = []
-    for i in range(len(new) + 1):
-        out += at.get(i, [])
-        if i < len(new):
-            out.append(new[i])
-    return out
+    of old: an ACE that was not shown and came before all the others goes
+    first, one after all of them last; with one between two of them, only
+    what is shown may be set (old as it was), and None stands for
+    NFS4ERR_ACCESS.  Written apart from the kernel's."""
+    vis = [e for e in old if not ext(e)]
+    if len(vis) == len(old):
+        return new
+    if not vis:
+        return old + new
+    f = old.index(vis[0])
+    l = len(old) - 1 - old[::-1].index(vis[-1])
+    if any(ext(e) for e in old[f:l]):
+        return list(old) if keys(new) == keys(vis) else None
+    return old[:f] + new + old[l + 1:]
 
 n = [0]
 def newfile(d, s=None, attrs=None, how=GUARDED4, tag=b'f'):
@@ -248,13 +247,17 @@ def old_mouths(d, b):
                 store(fh, S)
                 st = put(root, fh, attr, N)
                 v = truth(fh)
-                t('%s: %s, SETATTR' % (w, what), st, NFS4_OK)
+                want = N if b else keep(S, N)
+                t('%s: %s, SETATTR' % (w, what), st,
+                  NFS4ERR_ACCESS if want is None else NFS4_OK)
                 t('%s: %s, the ACL afterwards %s' % (w, what, show(v)), keys(v),
-                  keys(N if b else keep(S, N)))
+                  keys(S if want is None else want))
             store(fh, S)
             st = put(root, fh, attr, [])
             v = truth(fh)
-            t('%s: an ACL of no ACEs, SETATTR' % w, st, NFS4_OK)
+            # The ACL of the mode, as N, is not what is shown.
+            t('%s: an ACL of no ACEs, SETATTR' % w, st,
+              NFS4ERR_ACCESS if not b and sn == 'between' else NFS4_OK)
             t('%s: an ACL of no ACEs, the ACL afterwards %s' % (w, show(v)),
               [e.who for e in v if e.who not in
                (b'OWNER@', b'GROUP@', b'EVERYONE@')],
