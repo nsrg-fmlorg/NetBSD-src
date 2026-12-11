@@ -242,8 +242,14 @@ jobs:
         timeout-minutes: 60
         run: |
           sh ci/nfsv4/v3/relay.sh 172.31.255.1 2050
+          # Windows did not mount this server through the relay while the
+          # Linux client did through the same ports: what goes over them.
+          sudo nohup timeout 900 tcpdump -i any -nn -s 256 -w out/win-v3.pcap 'host 172.31.255.1 or tcp port 2050 or tcp port 4046' >/dev/null 2>&1 &
           : > $HOME/win/shared/go.txt
           sh ci/nfsv4/v3/win-host.sh WAIT x x out || true
+          sleep 2; sudo pkill -INT -x tcpdump || true; sleep 2
+          sudo tcpdump -r out/win-v3.pcap -nn 2>/dev/null | head -150 > out/win-v3-pcap.txt || true
+          head -150 out/win-v3-pcap.txt
           tail -c 30000 out/win-v3.log || true
       - name: NFSv3 (v3), what the server holds
         if: always() && contains(needs.build.outputs.tests, ' v3 ')
@@ -574,6 +580,8 @@ jobs:
             out/ownerrights-*.txt
             out/v3-*.txt
             out/win-*.log
+            out/win-v3-pcap.txt
+            out/win-v3.pcap
             out/t41.txt
             out/t41b.txt
             out/retention.txt
