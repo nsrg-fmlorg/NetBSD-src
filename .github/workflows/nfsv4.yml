@@ -175,7 +175,7 @@ jobs:
           ssh netbsd 'sh /var/tmp/nfsv4/in-vm.sh'
       - name: Tunnel to the server
         run: |
-          ssh -f -N -g -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 \
+          ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 \
               -L 2049:127.0.0.1:2049 -L 2050:127.0.0.1:2050 \
               -L 2051:127.0.0.1:2051 \
               -R 40001:127.0.0.1:40001 -R 40002:127.0.0.1:40002 \
