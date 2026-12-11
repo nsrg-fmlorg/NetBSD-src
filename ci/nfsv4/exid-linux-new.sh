@@ -12,6 +12,10 @@
 #         read, refused when given
 P=$1; F=$2; m=/run/exid; A=/run/exid.acl
 mkdir -p $m
+# The guest's network is not set up by virtme-ng: slirp's, by hand.
+dev=$(ls /sys/class/net | grep -v '^lo$' | head -1)
+ip link set lo up; ip link set $dev up
+ip addr add 10.0.2.15/24 dev $dev; ip route add default via 10.0.2.2
 echo 2048 > /sys/module/nfs/parameters/exchid_extwho
 echo "client $(uname -r), nfs.exchid_extwho=$(cat /sys/module/nfs/parameters/exchid_extwho)"
 mnt() { mount -t nfs -o vers=$1,proto=tcp,port=2049,sec=sys 10.0.2.2:/tank/x $m; echo "mount $1 rc=$?"; }
