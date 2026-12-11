@@ -1,0 +1,90 @@
+name: xorder
+# Where the acl and the dacl put back the ACEs they do not show when an old
+# client writes an ACL back (ci/nfsv4/xorder.py, 104 cases), started by hand
+# only.  Two kernels side by side: the tree's (rule b: first stays first,
+# last stays last, between is refused) and the same with
+# sys/kern/subr_acl_nfs4.c from before that rule (rule k: after as many of
+# the others as before).  The kernel's cache key is nfsv4.yml's, so the one
+# from before is had from its runs.  Time: the build job of nfsv4.yml
+# (70 minutes without caches) with the measurement on top.
+on:
+  workflow_dispatch:
+concurrency:
+  group: xorder-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        rule: [k, b]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+      - name: The rule's kernel source
+        if: matrix.rule == 'k'
+        run: |
+          c=$(git log --format=%H -1 --grep='^Keep an ACE that is not shown first or last, and refuse one between')
+          test -n "$c"
+          git checkout "$c^" -- sys/kern/subr_acl_nfs4.c
+          git diff --cached --stat
+      - run: sh ci/nfsv4/apt-mirror.sh
+      - uses: actions/cache/restore@v4
+        with:
+          path: nb/tools
+          key: nfsv4-tools-${{ hashFiles('ci/nfsv4/base') }}
+      - uses: actions/cache/restore@v4
+        id: kernel
+        with:
+          path: nb/netbsd
+          key: nfsv4-kernel-${{ hashFiles('ci/nfsv4/base', 'ci/nfsv4/build.sh', 'sys/kern/vfs_lockf.c', 'sys/kern/vfs_subr.c', 'sys/kern/vfs_vnops.c', 'sys/kern/vfs_syscalls.c', 'sys/kern/sys_descrip.c', 'sys/sys/lockf.h', 'sys/sys/vnode.h', 'sys/ufs/ffs/ffs_inode.c', 'sys/ufs/ufs/ufs_lookup.c', 'sys/ufs/ufs/ufs_rename.c', 'sys/ufs/ufs/ufs_vnops.c', 'sys/fs/tmpfs/tmpfs_subr.c', 'sys/nfs/nfs_serv.c', 'sys/sys/acl.h', 'sys/sys/unistd.h', 'sys/kern/subr_acl_nfs4.c') }}
+      - run: sh ci/nfsv4/build.sh kernel "$PWD/nb" "$PWD/out"
+      - uses: actions/cache/save@v4
+        if: steps.kernel.outputs.cache-hit != 'true'
+        with:
+          path: nb/netbsd
+          key: nfsv4-kernel-${{ hashFiles('ci/nfsv4/base', 'ci/nfsv4/build.sh', 'sys/kern/vfs_lockf.c', 'sys/kern/vfs_subr.c', 'sys/kern/vfs_vnops.c', 'sys/kern/vfs_syscalls.c', 'sys/kern/sys_descrip.c', 'sys/sys/lockf.h', 'sys/sys/vnode.h', 'sys/ufs/ffs/ffs_inode.c', 'sys/ufs/ufs/ufs_lookup.c', 'sys/ufs/ufs/ufs_rename.c', 'sys/ufs/ufs/ufs_vnops.c', 'sys/fs/tmpfs/tmpfs_subr.c', 'sys/nfs/nfs_serv.c', 'sys/sys/acl.h', 'sys/sys/unistd.h', 'sys/kern/subr_acl_nfs4.c') }}
+      - run: sh ci/nfsv4/build.sh modules "$PWD/nb" "$PWD/out"
+      - run: sh ci/nfsv4/zfs-module.sh "$(cat ci/nfsv4/zfs-sha)" "$PWD/nb" "$PWD/out"
+      - uses: vmactions/netbsd-vm@v1
+        with:
+          release: '11.0'
+          cpu: 2
+          mem: 4096
+          sync: 'no'
+          copyback: false
+          run: uname -a
+      - name: The ZFS userland, the kernel, the modules
+        run: |
+          ssh netbsd 'mkdir -p /var/tmp/nfsv4/mountd'
+          scp ci/nfsv4/zfs-user.sh netbsd:/var/tmp/nfsv4/
+          ssh -o ServerAliveInterval=30 netbsd "sh /var/tmp/nfsv4/zfs-user.sh $(cat ci/nfsv4/zfs-sha)"
+          sh ci/oncrpc/swap.sh out/netbsd NFSV4T ssh netbsd
+          tar -C out -cf - modules | ssh netbsd 'tar -C /var/tmp/nfsv4 -xf -'
+          scp ci/nfsv4/in-vm.sh ci/nfsv4/nfsv4d.c ci/nfsv4/lockhold.c ci/nfsv4/nfs3tcp.c ci/nfsv4/udp41.c ci/nfsv4/restart.sh netbsd:/var/tmp/nfsv4/
+          scp usr.sbin/mountd/mountd.c usr.sbin/mountd/get_net.c usr.sbin/mountd/mountd.h usr.sbin/mountd/pathnames.h sys/sys/fstypes.h netbsd:/var/tmp/nfsv4/mountd/
+          ssh netbsd 'sh /var/tmp/nfsv4/in-vm.sh'
+          ssh netbsd 'uname -v; zfs get -H -o name,property,value aclinherit,aclmode tank/x'
+          ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 \
+              -L 2049:127.0.0.1:2049 -R 40001:127.0.0.1:40001 -R 40002:127.0.0.1:40002 \
+              -R 40003:127.0.0.1:40003 -R 40004:127.0.0.1:40004 netbsd
+          sleep 2
+          PYNFS_ARGS=INIT LIMIT=120 sh ci/nfsv4/pynfs.sh "$PWD/out" /export/pynfs pynfs-init || true
+          cp ci/nfsv4/xorder.py "$HOME/pynfs/nfs4.1/"
+      - name: The order
+        timeout-minutes: 15
+        run: (cd "$HOME/pynfs/nfs4.1" && timeout 800 python3 ./xorder.py /tank/x ${{ matrix.rule }}) 2>&1 | tee out/xorder-${{ matrix.rule }}.txt
+      - name: Verdict
+        if: always()
+        run: |
+          grep -E '^(place|mismatched)' out/xorder-${{ matrix.rule }}.txt
+          grep -q '^mismatched: 0$' out/xorder-${{ matrix.rule }}.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xorder-${{ matrix.rule }}
+          path: out/xorder-*.txt
+          retention-days: 30
