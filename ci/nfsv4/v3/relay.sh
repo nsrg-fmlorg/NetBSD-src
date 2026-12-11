@@ -6,8 +6,10 @@
 # (Network Error 53: mountd saw the docker bridge mapping's requests as
 # coming from elsewhere and refused them), while a relay to 127.0.0.1
 # served it.  UDP through QEMU's user network got no answer either way,
-# so Windows has to use TCP.  NFSPORT is the runner's port the NFS port
-# of ADDR goes to (2049 if not given).
+# so Windows has to use TCP; it still sends NFS NULL over UDP before it
+# mounts and does not mount without an answer, so UDP goes to the same
+# port.  NFSPORT is the runner's port the NFS port of ADDR goes to over
+# TCP (2049 if not given).
 A=$1; N=${2:-2049}
 sudo apt-get install -y -q socat >/dev/null 2>&1
 sudo ip addr add $A/32 dev lo
