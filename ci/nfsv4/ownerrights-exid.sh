@@ -33,7 +33,7 @@ grep -E '^(FAILED|unexpected)' "$OUT/ownerrights-exid-1000.txt"
 ssh netbsd "sh $V/ownerrights-xdacl-local.sh" 2>&1 |
     tee "$OUT/ownerrights-xdacl-local.txt"
 
-sh $C/ownerrights-exid-linux.sh "$OUT"
+VERS=4.1 sh $C/ownerrights-exid-linux.sh "$OUT"
 VERS=4.0 sh $C/ownerrights-exid-linux.sh "$OUT"
 SRVACL=1 PFX=x sh $C/ownerrights-linux.sh "$OUT" xd
 ssh netbsd 'sysctl -w vfs.nfsv4.excl_inherit=1'

@@ -367,6 +367,12 @@ jobs:
           # The tools again over 4.0, with the file system's inheritance.
           VERS=4.0 sh ci/nfsv4/ownerrights-linux.sh "$PWD/out" inherit || true
           ssh netbsd 'sysctl -w vfs.nfsv4.excl_inherit=0'
+      - name: The Linux kernel of the work, a client that sets the flag
+        id: or_lnew
+        if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
+        continue-on-error: true
+        timeout-minutes: 30
+        run: sh ci/nfsv4/exid-linux-new-host.sh "$PWD/out"
       - name: A FreeBSD VM, as the second client
         if: ((github.event_name == 'workflow_dispatch' && inputs.only == '') || contains(needs.build.outputs.tests, ' ownerrights '))
         continue-on-error: true

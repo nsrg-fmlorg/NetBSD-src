@@ -350,7 +350,7 @@ def new_mouths(d):
         n[0] += 1
         p = d + [b'cr%s-%d' % (stamp, n[0])]
         r = rootx.compound(use_obj(d) + [op.create(createtype4(NF4DIR), p[-1],
-            {FATTR4_MODE: 0o777})])
+            {FATTR4_MODE: 0o777}), op.getfh()])
         fh = r.resarray[-1].object if r.status == NFS4_OK else None
         if fh is None:
             t('new: mkdir', r.status, NFS4_OK)
