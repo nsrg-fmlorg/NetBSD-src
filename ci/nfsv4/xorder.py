@@ -34,6 +34,8 @@ op = nfs_ops.NFS4ops()
 import subprocess
 base = sys.argv[1].strip('/').encode().split(b'/')
 RULE = sys.argv[2] if len(sys.argv) > 2 else 'b'
+# The rule of ACL_TYPE_NFS4 on the server itself (setfacl of the release).
+LRULE = sys.argv[3] if len(sys.argv) > 3 else 'k'
 EXTWHO = 0x800
 subprocess.run(['ssh', 'netbsd', 'sysctl -w vfs.nfsv4.exchid_extwho=%d' % EXTWHO],
                capture_output=True)
@@ -417,9 +419,73 @@ for obj_dir, exts, normals in ((True, CREATORS, DIRN), (False, ORS, FILEN)):
             run_case(top, '%s k=%d' % (e[0] + ':' + e[1], k), 'clear', S0, [], FATTR4_DACL,
                      'mode ACL')
 
+# On the server itself: the release's setfacl, which sets ACL_TYPE_NFS4,
+# on an object whose ACL has the ACE it does not show first, between or
+# last.  By LRULE: k, after as many of the others as before; b, as the
+# NFS rule above, refused (setfacl fails) between.
+def sf_entry(a):
+    who, t, m, i = a
+    w = {'OWNER@': 'owner@', 'GROUP@': 'group@', 'EVERYONE@': 'everyone@'}.get(
+        who, ('group:' if who == '3000' else 'user:') + who)
+    return '%s:%s:%s:%s' % (w, {'w': 'wp', '-': 'r', 'g': 'rwpxdDaARWcs'}[m],
+                            {'N': '', 'F': 'f', 'I': 'fi'}[i],
+                            'allow' if t == 'A' else 'deny')
+import subprocess as _sp
+def srvl(cmd):
+    r = _sp.run(['ssh', 'netbsd', cmd], capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+def local_cases():
+    X1 = ('EVERYONE@', 'A', '-', 'N')
+    for obj_dir, e, normals in ((False, ORS[0], [('GROUP@', 'A', 'w', 'N'),
+                                                   ('EVERYONE@', 'D', 'w', 'N')]),
+                                (True, CREATORS[0], [('GROUP@', 'A', 'w', 'F'),
+                                                     ('EVERYONE@', 'D', 'w', 'F')])):
+        for k, pos in ((0, 'head'), (1, 'mid'), (2, 'tail')):
+            S0 = normals[:k] + [e] + normals[k:]
+            vis = [a for a in S0 if not is_ext(a)]
+            for edit, N, cmd in (
+                    ('prepend', [X1] + vis, '-a 0 %s' % sf_entry(X1)),
+                    ('append', vis + [X1], '-a %d %s' % (len(vis), sf_entry(X1))),
+                    ('delete', vis[1:], '-x 0'),
+                    ('same', vis, 'SAME')):
+                n[0] += 1
+                name = b'l-%d' % n[0]
+                if obj_dir:
+                    p = mkdir(top, name)
+                    fh = fh_of(p) if isinstance(p, list) else None
+                else:
+                    fh = mkfile(S['p'], top, b'l')
+                    p = None
+                if not isinstance(fh, bytes):
+                    count(('local-set', edit), False); continue
+                if p is None:
+                    # The name mkfile() made it under.
+                    p = top + [b'l-%d' % n[0]]
+                setacl(fh, XDACL, S0)
+                path = '/' + b'/'.join(p).decode()
+                if cmd == 'SAME':
+                    cmd = '-M /var/tmp/xorder-same.acl'
+                    srvl('/bin/getfacl -q %s > /var/tmp/xorder-same.acl' % path)
+                rc, out = srvl('/bin/setfacl %s %s' % (cmd, path))
+                whole = getacl(fh, XDACL)
+                if LRULE == 'k':
+                    want, want_rc = keep(S0, N), 0
+                else:
+                    w = keep_b(S0, N)
+                    want, want_rc = (S0, 1) if w is None else (w, 0)
+                ok = said('local %s %s %s: setfacl %s rc' % ('dir' if obj_dir else 'file',
+                          pos, edit, cmd), 0 if rc == 0 else 1, want_rc)
+                ok &= said('local %s %s %s: the ACL' % ('dir' if obj_dir else 'file', pos, edit),
+                           fmt(whole) if isinstance(whole, list) else whole, fmt(want))
+                if not ok:
+                    print('    %s' % out.strip()[:200])
+                count(('local-' + pos, edit), ok)
+                count(('local-rc', 'refused' if rc else 'set'), True)
+local_cases()
+
 print()
 print('what kind cases mismatched')
 for k in sorted(counts):
     print('%-16s %-8s %4d %4d' % (k[0], k[1], counts[k][0], counts[k][1]))
-bad = sum(v[1] for k, v in counts.items() if not k[0].startswith(('answers', 'place')))
+bad = sum(v[1] for k, v in counts.items() if not k[0].startswith(('answers', 'place', 'local-rc')))
 print('mismatched: %d' % bad)

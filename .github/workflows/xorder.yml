@@ -1,11 +1,15 @@
 name: xorder
 # Where the acl and the dacl put back the ACEs they do not show when an old
 # client writes an ACL back (ci/nfsv4/xorder.py, 104 cases), started by hand
-# only.  Two kernels side by side: the tree's (rule b: first stays first,
-# last stays last, between is refused) and the same with
-# sys/kern/subr_acl_nfs4.c from before that rule (rule k: after as many of
-# the others as before).  The kernel's cache key is nfsv4.yml's, so the one
-# from before is had from its runs.  Time: the build job of nfsv4.yml
+# only, and what the release's setfacl does on the server itself.  Three
+# trees side by side, each run against its own rule (NFS, local):
+#   k   the ACL code from before the NFS rule (k, k: after as many of
+#       the others as before)
+#   b1  the rule in the kernel's helper, for every caller (b, b: first
+#       stays first, last stays last, between is refused)
+#   b2  the tree: the rule for old NFS clients only (b, k)
+# The kernel's cache key is nfsv4.yml's, so the older kernels are had from
+# its runs.  Time: the build job of nfsv4.yml
 # (70 minutes without caches) with the measurement on top.
 on:
   workflow_dispatch:
@@ -19,17 +23,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rule: [k, b]
+        rule: [k, b1, b2]
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 20
-      - name: The rule's kernel source
-        if: matrix.rule == 'k'
+      - name: The rule's sources
+        if: matrix.rule != 'b2'
         run: |
-          c=$(git log --format=%H -1 --grep='^Keep an ACE that is not shown first or last, and refuse one between')
+          case ${{ matrix.rule }} in
+          k)  s='^Keep an ACE that is not shown first or last, and refuse one between' ;;
+          b1) s='^nfsv4: Keep the ends only for the old clients of NFS' ;;
+          esac
+          c=$(git log --format=%H -1 --grep="$s")
           test -n "$c"
-          git checkout "$c^" -- sys/kern/subr_acl_nfs4.c
+          git checkout "$c^" -- sys/kern/subr_acl_nfs4.c sys/sys/acl.h sys/fs/nfsv4
           git diff --cached --stat
       - run: sh ci/nfsv4/apt-mirror.sh
       - uses: actions/cache/restore@v4
@@ -76,11 +84,13 @@ jobs:
           cp ci/nfsv4/xorder.py "$HOME/pynfs/nfs4.1/"
       - name: The order
         timeout-minutes: 15
-        run: (cd "$HOME/pynfs/nfs4.1" && timeout 800 python3 ./xorder.py /tank/x ${{ matrix.rule }}) 2>&1 | tee out/xorder-${{ matrix.rule }}.txt
+        run: |
+          case ${{ matrix.rule }} in k) a='k k' ;; b1) a='b b' ;; b2) a='b k' ;; esac
+          (cd "$HOME/pynfs/nfs4.1" && timeout 800 python3 ./xorder.py /tank/x $a) 2>&1 | tee out/xorder-${{ matrix.rule }}.txt
       - name: Verdict
         if: always()
         run: |
-          grep -E '^(place|mismatched)' out/xorder-${{ matrix.rule }}.txt
+          grep -E '^(place|local|mismatched)' out/xorder-${{ matrix.rule }}.txt
           grep -q '^mismatched: 0$' out/xorder-${{ matrix.rule }}.txt
       - uses: actions/upload-artifact@v4
         if: always()
