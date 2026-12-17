@@ -172,6 +172,9 @@ static int create3(const char *nm,int how,uint64_t v,uint8_t *fh,size_t *fl){
 	g(); *fl=g(); memcpy(fh,&r[rp],*fl); return 0; }
 
 int main(int ac,char **av){
+	/* Each probe run starts at a fresh xid, so that the server's
+	   duplicate request cache cannot answer from an earlier run. */
+	xid = ((uint32_t)getpid() << 16) ^ (uint32_t)time(NULL);
 	pthread_t t; const char *fs=av[1],*T=av[2]; uint8_t fh[64]; size_t fl; int a;
 	setvbuf(stdout,0,_IONBF,0);
 	srv(fs);
