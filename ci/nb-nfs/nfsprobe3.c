@@ -123,7 +123,7 @@ static int lookup3(const uint8_t *d,size_t dl,const char *nm,uint8_t *fh,size_t 
 static void sattr_none(void){ p(0);p(0);p(0);p(0);p(0);p(0); }
 
 #ifndef NETMODE
-static void *acceptor(void *v){ for(;;){ int ns=rump_sys_accept(lsock,0,0); if(ns<0)continue; struct nfsd_args na; memset(&na,0,sizeof na); na.sock=ns; if(rump_sys_nfssvc(NFSSVC_ADDSOCK,&na)<0) printf("  addsock tcp: %s\n",strerror(errno)); } return 0; }
+static void *acceptor(void *v){ for(;;){ struct sockaddr_in pa; socklen_t pl=sizeof pa; int ns=rump_sys_accept(lsock,(void*)&pa,&pl); if(ns<0)continue; struct nfsd_args na; memset(&na,0,sizeof na); na.sock=ns; na.name=(void*)&pa; na.namelen=pl; /* as nfsd(8) does: the cache keys on it */ if(rump_sys_nfssvc(NFSSVC_ADDSOCK,&na)<0) printf("  addsock tcp: %s\n",strerror(errno)); } return 0; }
 #endif
 #ifdef NETMODE
 static void srv(const char *fs){
@@ -329,9 +329,11 @@ int main(int ac,char **av){
 
 	if(IS("v2symmode")){ /* v2 SYMLINK whose sattr mode carries file type bits, then REMOVE */
 		uint8_t v2[32]; memset(v2,0,32); memcpy(v2,rootfh,MIN(rootfhlen,32));
-		phead(100003,2,13); pop(v2,32); ps("s1"); ps("abcdefgh-target"); p(0100644);p(-1);p(-1);p(-1);p(-1);p(-1);p(-1);p(-1); a=ca(); status("v2 SYMLINK mode 0100644",a);
-		struct stat st; if(rump_sys_lstat("/ex/s1",&st)==0) printf("  lstat s1: mode %o (%s)\n",st.st_mode,S_ISLNK(st.st_mode)?"symlink":"NOT a symlink"); else printf("  lstat s1: %s\n",strerror(errno));
-		phead(100003,2,10); pop(v2,32); ps("s1"); a=ca(); status("v2 REMOVE s1",a);
+		/* mode -1 is "do not set" (RFC 1094 2.3.15); 040777 carries a type */
+		uint32_t ms[]={0xffffffffu,040777}; for(int i=0;i<2;i++){ char nm[4]; snprintf(nm,4,"s%d",i+1);
+		phead(100003,2,13); pop(v2,32); ps(nm); ps("abcdefgh-target"); p(ms[i]);p(-1);p(-1);p(-1);p(-1);p(-1);p(-1);p(-1); a=ca(); printf(" mode %o ",ms[i]); status("v2 SYMLINK",a);
+		char pth[16]; snprintf(pth,16,"/ex/%s",nm); struct stat st; if(rump_sys_lstat(pth,&st)==0) printf("  lstat %s: mode %o (%s)\n",nm,st.st_mode,S_ISLNK(st.st_mode)?"symlink":"NOT a symlink"); else printf("  lstat %s: %s\n",nm,strerror(errno));
+		phead(100003,2,10); pop(v2,32); ps(nm); a=ca(); status("v2 REMOVE",a); }
 		phead(100003,3,0); a=ca(); printf(" NULL after: %d\n",a); }
 	if(IS("sym1024")){ static char tg[1100]; memset(tg,'t',sizeof tg); int ls[]={1,1023,1024};
 		for(int i=0;i<3;i++){ char nm[16]; snprintf(nm,16,"L%d",ls[i]); phead(100003,3,10); pfh(rootfh,rootfhlen); ps(nm); sattr_none(); p(ls[i]); pop(tg,ls[i]); a=ca(); printf(" v3 len=%d ",ls[i]); status("SYMLINK",a);}
