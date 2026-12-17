@@ -1,0 +1,65 @@
+name: netbsd-nfs-check
+on:
+  push:
+    branches: [nb-nfs-check]
+  workflow_dispatch:
+concurrency:
+  group: nb-nfs
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - name: trunk 3793889c9808 with the diff, GENERIC with build.sh
+        run: |
+          set -e
+          R=$RUNNER_TEMP
+          git clone -q --filter=blob:none --no-checkout https://github.com/NetBSD/src.git $R/src
+          cd $R/src && git checkout -q 3793889c9808638d5de229e77b4fb1b26e61f7a0
+          git log -1 --format='%H %cI'
+          patch -p1 -F0 -f -i $GITHUB_WORKSPACE/ci/nb-nfs/a13.diff </dev/null | tee $R/apply.log
+          echo "hunks $(grep -c 'Hunk #' $R/apply.log), offset/fuzz/fail $(grep -ciE 'offset|fuzz|fail' $R/apply.log)"
+          find . -name '*.rej' | wc -l; find . -name '*.orig' -delete
+          git diff --stat | tail -1
+          a=$(date +%s)
+          ./build.sh -U -m amd64 -j$(nproc) -O $R/obj -T $R/tools tools > $R/tools.log 2>&1 || { tail -40 $R/tools.log; exit 1; }
+          ./build.sh -U -m amd64 -j$(nproc) -O $R/obj -T $R/tools kernel=GENERIC > $R/kernel.log 2>&1 || { tail -60 $R/kernel.log; exit 1; }
+          echo "tools+kernel in $(( $(date +%s) - a ))s, kernel warnings: $(grep -c 'warning:' $R/kernel.log)"
+          grep 'warning:' $R/kernel.log | sed 's|.*/sys/||' | sort | uniq | head -20
+          K=$GITHUB_WORKSPACE/ci/nb-nfs
+          cp $R/obj/sys/arch/amd64/compile/GENERIC/netbsd $K/netbsd; sha256sum $K/netbsd
+          for d in usr.sbin/rpcbind usr.sbin/rpc.statd usr.sbin/rpc.lockd usr.sbin/mountd usr.sbin/inetd lib/libc/rpc lib/libc/include; do
+            mkdir -p $K/gsrc/$d && cp -R $d/. $K/gsrc/$d/; done
+          rm -rf $R/src $R/obj
+      - name: build the daemons in the guest, put kernel and daemons in place
+        uses: vmactions/netbsd-vm@v1
+        with:
+          release: "11.1"
+          mem: 4096
+          cpu: 4
+          usesh: true
+          sync: rsync
+          run: sh ci/nb-nfs/guest.sh build
+      - name: reboot into the patched kernel
+        run: |
+          ssh netbsd 'shutdown -r now' || true
+          sleep 30
+          for i in $(seq 1 60); do ssh -o ConnectTimeout=10 netbsd 'uname -a' && break; sleep 10; done
+      - name: patched kernel and daemons, from the guest itself
+        run: ssh netbsd "sh $GITHUB_WORKSPACE/ci/nb-nfs/guest.sh test" 2>&1 | tee test.out
+      - name: from the other host (the runner) - Linux client, statd, lockd, rpcbind
+        run: |
+          sudo apt-get install -y -qq libtirpc-dev socat nfs-common >/dev/null
+          sh ci/nb-nfs/ext.sh 2>&1 | tee ext.out
+      - name: kernel still up
+        if: always()
+        run: ssh netbsd 'uptime; dmesg | grep -iE "panic|assert" || echo none' 2>&1 | tee -a ext.out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nb-nfs
+          path: |
+            test.out
+            ext.out

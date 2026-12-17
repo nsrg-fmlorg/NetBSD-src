@@ -1,0 +1,654 @@
+--- a/sys/nfs/nfs_serv.c
++++ b/sys/nfs/nfs_serv.c
+@@ -260,6 +260,47 @@ nfsrv_getattr(struct nfsrv_descript *nfsd, struct nfss
+ }
+ 
+ /*
++ * Fill in a vattr from a v2 sattr, leaving alone what the client set to -1.
++ * Every v2 procedure with a sattr uses this: the mode has to go through
++ * ALLPERMS, and SYMLINK once put it in va_mode as it came, so that the file
++ * type bits of a client ended up in the inode.  FFS then took the symlink
++ * for something else and panicked when it was removed.
++ *
++ * Nah nah nah nah na nah
++ * There is a bug in the Sun client that puts 0xffff in the mode
++ * field of sattr when it should put in 0xffffffff. The u_short
++ * doesn't sign extend.
++ * --> check the low order 2 bytes for 0xffff
++ */
++#define	NFSRV_V2MODE_NONE(sp) \
++	((fxdr_unsigned(int, (sp)->sa_mode) & 0xffff) == 0xffff)
++
++static void
++nfsrv_v2sattr(struct nfsv2_sattr *sp, struct vattr *va)
++{
++
++	if (!NFSRV_V2MODE_NONE(sp))
++		va->va_mode = nfstov_mode(sp->sa_mode);
++	if (sp->sa_uid != nfs_xdrneg1)
++		va->va_uid = fxdr_unsigned(uid_t, sp->sa_uid);
++	if (sp->sa_gid != nfs_xdrneg1)
++		va->va_gid = fxdr_unsigned(gid_t, sp->sa_gid);
++	if (sp->sa_size != nfs_xdrneg1)
++		va->va_size = fxdr_unsigned(u_quad_t, sp->sa_size);
++	if (sp->sa_atime.nfsv2_sec != nfs_xdrneg1) {
++#ifdef notyet
++		fxdr_nfsv2time(&sp->sa_atime, &va->va_atime);
++#else
++		va->va_atime.tv_sec =
++			fxdr_unsigned(u_int32_t,sp->sa_atime.nfsv2_sec);
++		va->va_atime.tv_nsec = 0;
++#endif
++	}
++	if (sp->sa_mtime.nfsv2_sec != nfs_xdrneg1)
++		fxdr_nfsv2time(&sp->sa_mtime, &va->va_mtime);
++}
++
++/*
+  * nfs setattr service
+  */
+ int
+@@ -298,33 +339,7 @@ nfsrv_setattr(struct nfsrv_descript *nfsd, struct nfss
+ 		}
+ 	} else {
+ 		nfsm_dissect(sp, struct nfsv2_sattr *, NFSX_V2SATTR);
+-		/*
+-		 * Nah nah nah nah na nah
+-		 * There is a bug in the Sun client that puts 0xffff in the mode
+-		 * field of sattr when it should put in 0xffffffff. The u_short
+-		 * doesn't sign extend.
+-		 * --> check the low order 2 bytes for 0xffff
+-		 */
+-		if ((fxdr_unsigned(int, sp->sa_mode) & 0xffff) != 0xffff)
+-			va.va_mode = nfstov_mode(sp->sa_mode);
+-		if (sp->sa_uid != nfs_xdrneg1)
+-			va.va_uid = fxdr_unsigned(uid_t, sp->sa_uid);
+-		if (sp->sa_gid != nfs_xdrneg1)
+-			va.va_gid = fxdr_unsigned(gid_t, sp->sa_gid);
+-		if (sp->sa_size != nfs_xdrneg1)
+-			va.va_size = fxdr_unsigned(u_quad_t, sp->sa_size);
+-		if (sp->sa_atime.nfsv2_sec != nfs_xdrneg1) {
+-#ifdef notyet
+-			fxdr_nfsv2time(&sp->sa_atime, &va.va_atime);
+-#else
+-			va.va_atime.tv_sec =
+-				fxdr_unsigned(u_int32_t,sp->sa_atime.nfsv2_sec);
+-			va.va_atime.tv_nsec = 0;
+-#endif
+-		}
+-		if (sp->sa_mtime.nfsv2_sec != nfs_xdrneg1)
+-			fxdr_nfsv2time(&sp->sa_mtime, &va.va_mtime);
+-
++		nfsrv_v2sattr(sp, &va);
+ 	}
+ 
+ 	/*
+@@ -840,6 +855,19 @@ read_error:
+ }
+ 
+ /*
++ * The offset of a WRITE is unsigned on the wire (RFC 1813 3.3.7) and off_t
++ * here.  Past the largest off_t nothing can be written, and a file system
++ * cannot be relied on to notice: tmpfs adds the length to the offset and
++ * asserts that the sum is not negative.
++ */
++static bool
++nfsrv_writerange_ok(off_t off, int len)
++{
++
++	return off >= 0 && (len <= 0 || off <= __type_max(off_t) - len);
++}
++
++/*
+  * nfs write service
+  */
+ int
+@@ -939,6 +967,8 @@ nfsrv_write(struct nfsrv_descript *nfsd, struct nfssvc
+ 		else
+ 			error = (vp->v_type == VDIR) ? EISDIR : EACCES;
+ 	}
++	if (!error && !nfsrv_writerange_ok(off, len))
++		error = EFBIG;
+ 	if (!error) {
+ 		nqsrv_getl(vp, ND_WRITE);
+ 		error = nfsrv_access(vp, VWRITE, cred, rdonly, lwp, 1);
+@@ -1075,6 +1105,7 @@ nfsrv_writegather(struct nfsrv_descript **ndp, struct 
+ 	char *bpos, *dpos;
+ 	int error = 0, rdonly, cache = 0, len = 0, forat_ret = 1;
+ 	int ioflags, aftat_ret = 1, adjust, v3, zeroing;
++	bool toobig = false;
+ 	char *cp2;
+ 	struct mbuf *mb, *mreq, *mrep, *md;
+ 	struct vnode *vp;
+@@ -1113,7 +1144,9 @@ nfsrv_writegather(struct nfsrv_descript **ndp, struct 
+ 	    }
+ 	    len = fxdr_unsigned(int32_t, *tl);
+ 	    nfsd->nd_len = len;
+-	    nfsd->nd_eoff = nfsd->nd_off + len;
++	    toobig = !nfsrv_writerange_ok(nfsd->nd_off, len);
++	    if (!toobig)
++		nfsd->nd_eoff = nfsd->nd_off + len;
+ 
+ 	    /*
+ 	     * Trim the header out of the mbuf list and trim off any trailing
+@@ -1141,10 +1174,10 @@ nfsrv_writegather(struct nfsrv_descript **ndp, struct 
+ 		}
+ 		mp = mp->m_next;
+ 	    }
+-	    if (len > NFS_MAXDATA || len < 0  || i < len) {
++	    if (toobig || len > NFS_MAXDATA || len < 0  || i < len) {
+ nfsmout:
+ 		m_freem(mrep);
+-		error = EIO;
++		error = toobig ? EFBIG : EIO;
+ 		nfsm_writereply(2 * NFSX_UNSIGNED, v3);
+ 		if (v3)
+ 		    nfsm_srvwcc_data(forat_ret, &forat, aftat_ret, &va);
+@@ -1431,7 +1464,7 @@ nfsrv_create(struct nfsrv_descript *nfsd, struct nfssv
+ 	char *cp;
+ 	int32_t t1;
+ 	char *bpos;
+-	int error = 0, cache = 0, len, tsize, dirfor_ret = 1, diraft_ret = 1;
++	int error = 0, cache = 0, len, dirfor_ret = 1, diraft_ret = 1;
+ 	int rdev = 0, abort = 0;
+ 	int v3 = (nfsd->nd_flag & ND_NFSV3), how, exclusive_flag = 0;
+ 	char *cp2;
+@@ -1486,22 +1519,24 @@ nfsrv_create(struct nfsrv_descript *nfsd, struct nfssv
+ 		va.va_type = VREG;
+ 	} else {
+ 		nfsm_dissect(sp, struct nfsv2_sattr *, NFSX_V2SATTR);
+-		va.va_type = IFTOVT(fxdr_unsigned(u_int32_t, sp->sa_mode));
++		/* -1 means no mode, and has no file type in it either. */
++		va.va_type = NFSRV_V2MODE_NONE(sp) ? VNON :
++		    IFTOVT(fxdr_unsigned(u_int32_t, sp->sa_mode));
+ 		if (va.va_type == VNON)
+ 			va.va_type = VREG;
+-		va.va_mode = nfstov_mode(sp->sa_mode);
++		va.va_mode = 0;
++		nfsrv_v2sattr(sp, &va);
+ 		switch (va.va_type) {
+ 		case VREG:
+-			tsize = fxdr_unsigned(int32_t, sp->sa_size);
+-			if (tsize != -1)
+-				va.va_size = (u_quad_t)tsize;
+ 			break;
+ 		case VCHR:
+ 		case VBLK:
+ 		case VFIFO:
+ 			rdev = fxdr_unsigned(int32_t, sp->sa_size);
++			va.va_size = VNOVAL;
+ 			break;
+ 		default:
++			va.va_size = VNOVAL;
+ 			break;
+ 		};
+ 	}
+@@ -1540,11 +1575,17 @@ nfsrv_create(struct nfsrv_descript *nfsd, struct nfssv
+ 				VOP_ABORTOP(nd.ni_dvp, &nd.ni_cnd);
+ 				vput(nd.ni_dvp);
+ 				abort = 0;
+-				nfsm_reply(0);
++				/*
++				 * Before the reply: for v2, nfsm_reply() goes
++				 * to nfsmout, and with abort clear nothing
++				 * there frees it.  Only v2 gets here, each
++				 * refused request used to leak a pathbuf.
++				 */
+ 				if (nd.ni_pathbuf != NULL) {
+ 					pathbuf_destroy(nd.ni_pathbuf);
+ 					nd.ni_pathbuf = NULL;
+ 				}
++				nfsm_reply(0);
+ 				return (error);
+ 			} else
+ 				va.va_rdev = (dev_t)rdev;
+@@ -1748,8 +1789,8 @@ abort:
+ 		if (va.va_type != VFIFO &&
+ 		    (error = kauth_authorize_system(cred,
+ 		    KAUTH_SYSTEM_MKNOD, 0, NULL, NULL, NULL))) {
++			/* out drops ni_dvp; doing it here as well was a panic. */
+ 			VOP_ABORTOP(nd.ni_dvp, &nd.ni_cnd);
+-			vput(nd.ni_dvp);
+ 			goto out;
+ 		}
+ 		nqsrv_getl(nd.ni_dvp, ND_WRITE);
+@@ -2183,6 +2224,12 @@ nfsrv_link(struct nfsrv_descript *nfsd, struct nfssvc_
+ 	nfsrvfh_t nsfh, dnsfh;
+ 	u_quad_t frev;
+ 
++	/*
++	 * out1 destroys ni_pathbuf, and a directory as the source gets
++	 * there without going through nfs_namei(), which is what sets it.
++	 * It used to be whatever was on the stack.
++	 */
++	nd.ni_pathbuf = NULL;
+ 	nfsm_srvmtofh(&nsfh);
+ 	nfsm_srvmtofh(&dnsfh);
+ 	nfsm_srvnamesiz(len);
+@@ -2302,17 +2349,18 @@ nfsrv_symlink(struct nfsrv_descript *nfsd, struct nfss
+ 	if (v3) {
+ 		va.va_mode = 0;
+ 		nfsm_srvsattr(&va);
+-		nfsm_dissect(tl, uint32_t *, NFSX_UNSIGNED);
+-		len2 = fxdr_unsigned(uint32_t, *tl);
+-		if (len2 > PATH_MAX) {
+-			/* XXX should check _PC_NO_TRUNC */
+-			error = ENAMETOOLONG;
+-			goto abortop;
+-		}
+ 	}
+-	else {
+-		/* NFSv2 */
+-		nfsm_strsiz(len2, NFS_MAXPATHLEN);
++	nfsm_dissect(tl, uint32_t *, NFSX_UNSIGNED);
++	len2 = fxdr_unsigned(uint32_t, *tl);
++	/*
++	 * Not PATH_MAX, which counts the NUL.  The protocols allow 1024
++	 * bytes, a symlink here holds 1023: tmpfs asserts it, and this
++	 * compared with > and let 1024 through.
++	 */
++	if (len2 >= PATH_MAX) {
++		/* XXX should check _PC_NO_TRUNC */
++		error = ENAMETOOLONG;
++		goto abortop;
+ 	}
+ 	pathcp = malloc(len2 + 1, M_TEMP, M_WAITOK);
+ 	iv.iov_base = pathcp;
+@@ -2326,7 +2374,8 @@ nfsrv_symlink(struct nfsrv_descript *nfsd, struct nfss
+ 	nfsm_mtouio(&io, len2);
+ 	if (!v3) {
+ 		nfsm_dissect(sp, struct nfsv2_sattr *, NFSX_V2SATTR);
+-		va.va_mode = fxdr_unsigned(u_int16_t, sp->sa_mode);
++		va.va_mode = 0;
++		nfsrv_v2sattr(sp, &va);
+ 	}
+ 	*(pathcp + len2) = '\0';
+ 	if (nd.ni_vp) {
+@@ -2415,6 +2464,7 @@ nfsrv_mkdir(struct nfsrv_descript *nfsd, struct nfssvc
+ 	kauth_cred_t cred = nfsd->nd_cr;
+ 	struct vattr va, dirfor, diraft;
+ 	struct nfs_fattr *fp;
++	struct nfsv2_sattr *sp;
+ 	struct nameidata nd;
+ 	char *cp;
+ 	u_int32_t *tl;
+@@ -2454,8 +2504,9 @@ nfsrv_mkdir(struct nfsrv_descript *nfsd, struct nfssvc
+ 		va.va_mode = 0;
+ 		nfsm_srvsattr(&va);
+ 	} else {
+-		nfsm_dissect(tl, u_int32_t *, NFSX_UNSIGNED);
+-		va.va_mode = nfstov_mode(*tl++);
++		nfsm_dissect(sp, struct nfsv2_sattr *, NFSX_V2SATTR);
++		va.va_mode = 0;
++		nfsrv_v2sattr(sp, &va);
+ 	}
+ 	va.va_type = VDIR;
+ 	vp = nd.ni_vp;
+@@ -2655,6 +2706,12 @@ out:
+ 
+ #define	NFS_SRVDIRBLKSIZ	1024
+ 
++/*
++ * A request that cannot hold one entry.  v3 has a status for it, RFC 1813
++ * 3.3.16; RFC 1094 has none for v2.
++ */
++#define	NFSRV_DIRTOOSMALL(v3)	((v3) ? NFSERR_TOOSMALL : EIO)
++
+ struct flrep {
+ 	nfsuint64 fl_off;
+ 	u_int32_t fl_postopok;
+@@ -2740,7 +2797,13 @@ nfsrv_readdir(struct nfsrv_descript *nfsd, struct nfss
+ #endif
+ 	}
+ 	if (!error)
+-		error = nfsrv_access(vp, VEXEC, cred, rdonly, lwp, 0);
++		error = nfsrv_access(vp, VREAD, cred, rdonly, lwp, 0);
++	/*
++	 * With no buffer, tmpfs returns neither an error nor cookies, which
++	 * is "nothing useful read" below, and the nfsd retried forever.
++	 */
++	if (!error && siz == 0)
++		error = NFSRV_DIRTOOSMALL(v3);
+ 	if (error) {
+ 		vput(vp);
+ 		nfsm_reply(NFSX_POSTOPATTR(v3));
+@@ -3001,8 +3064,11 @@ nfsrv_readdirplus(struct nfsrv_descript *nfsd, struct 
+ #endif
+ 	if (!error) {
+ 		nqsrv_getl(vp, ND_READ);
+-		error = nfsrv_access(vp, VEXEC, cred, rdonly, lwp, 0);
++		error = nfsrv_access(vp, VREAD, cred, rdonly, lwp, 0);
+ 	}
++	/* See nfsrv_readdir(). */
++	if (!error && siz == 0)
++		error = NFSERR_TOOSMALL;
+ 	if (error) {
+ 		vput(vp);
+ 		nfsm_reply(NFSX_V3POSTOPATTR);
+--- a/sys/nfs/nfs_srvsubs.c
++++ b/sys/nfs/nfs_srvsubs.c
+@@ -129,7 +129,7 @@ nfs_namei(struct nameidata *ndp, nfsrvfh_t *nsfh, uint
+ 	*retdirp = NULL;
+ 	ndp->ni_pathbuf = NULL;
+ 
+-	if (len > NFS_MAXPATHLEN - 1)
++	if (len > NFS_MAXNAMLEN)
+ 		return (ENAMETOOLONG);
+ 	if (len == 0)
+ 		return (EACCES);
+@@ -217,7 +217,11 @@ nfs_namei(struct nameidata *ndp, nfsrvfh_t *nsfh, uint
+ 			 */
+ 			default:
+ 				error = EIO;
+-				vrele(dp);
++				/*
++				 * dp went to the caller through *retdirp above,
++				 * and the caller releases it.  Doing it here
++				 * as well released it twice.
++				 */
+ 				PNBUF_PUT(cp);
+ 				goto out;
+ 			}
+@@ -234,7 +238,6 @@ nfs_namei(struct nameidata *ndp, nfsrvfh_t *nsfh, uint
+ 					continue;
+ 				} else {
+ 					error = ENOENT;
+-					vrele(dp);
+ 					PNBUF_PUT(cp);
+ 					goto out;
+ 				}
+--- a/sys/nfs/nfsm_subs.h
++++ b/sys/nfs/nfsm_subs.h
+@@ -371,14 +371,21 @@
+ 			goto nfsmout; \
+ 		} }
+ 
++/*
++ * For v3 a name that is too long is left to nfs_namei(), so that the
++ * caller's own error path sends the reply with its wcc data.  It cannot be
++ * answered here: nfsm_reply() frees the request and, for a v3 error,
++ * returns, and the procedure went on to read the name from the freed mbufs
++ * and build a second reply.
++ */
+ #define	nfsm_srvnamesiz(s) \
+ 		{ nfsm_dissect(tl,uint32_t *,NFSX_UNSIGNED); \
+-		if ((uint32_t)((s) = fxdr_unsigned(uint32_t,*tl)) > \
+-		    NFS_MAXNAMLEN) \
++		(s) = fxdr_unsigned(uint32_t,*tl); \
++		if (!(nfsd->nd_flag & ND_NFSV3) && \
++		    (uint32_t)(s) > NFS_MAXNAMLEN) { \
+ 			error = NFSERR_NAMETOL; \
+-		if (error) \
+ 			nfsm_reply(0); \
+-		}
++		} }
+ 
+ #define nfsm_mtouio(p,s) \
+ 		if ((s) > 0 && \
+--- a/usr.sbin/mountd/mountd.c
++++ b/usr.sbin/mountd/mountd.c
+@@ -580,7 +580,12 @@ mntsrv(struct svc_req *rqstp, SVCXPRT *transp)
+ 	int lookup_failed = 1;
+ 	struct sockaddr *saddr;
+ 	u_short         sport;
+-	char            rpcpath[RPCMNT_PATHLEN + 1], rdirpath[MAXPATHLEN];
++	/*
++	 * xdr_dir() stores RPCMNT_PATHLEN bytes and a NUL, into rdirpath as
++	 * well for UMNT.  It was MAXPATHLEN, one byte short.
++	 */
++	char            rpcpath[RPCMNT_PATHLEN + 1];
++	char            rdirpath[RPCMNT_PATHLEN + 1];
+ 	long            bad = EACCES;
+ 	int             defset, hostset, ret;
+ 	sigset_t        sighup_mask;
+--- a/usr.sbin/rpc.lockd/lock_proc.c
++++ b/usr.sbin/rpc.lockd/lock_proc.c
+@@ -1221,6 +1221,33 @@ nlm_sm_notify_0_svc(struct nlm_sm_status *arg, struct 
+ nlm_sm_notify_0_svc(struct nlm_sm_status *arg, struct svc_req *rqstp)
+ {
+ 	static char dummy;
++	const struct sockaddr *sa = svc_getrpccaller(rqstp->rq_xprt)->buf;
++	const struct sockaddr_in *sin;
++	const struct sockaddr_in6 *sin6;
++	int local = 0;
++
++	/*
++	 * Only our own statd has anything to say here, on "localhost".
++	 * NLM_SM is registered on the network along with the rest, and this
++	 * took the word of anyone that a client had restarted and released
++	 * its locks.
++	 */
++	switch (sa->sa_family) {
++	case AF_INET:
++		sin = (const struct sockaddr_in *)sa;
++		local = (ntohl(sin->sin_addr.s_addr) >> IN_CLASSA_NSHIFT) ==
++		    IN_LOOPBACKNET;
++		break;
++	case AF_INET6:
++		sin6 = (const struct sockaddr_in6 *)sa;
++		local = IN6_IS_ADDR_LOOPBACK(&sin6->sin6_addr);
++		break;
++	}
++	if (!local) {
++		syslog(LOG_WARNING, "nlm_sm_notify: refused a request "
++		    "not from this host");
++		return &dummy;
++	}
+ 	notify(arg->mon_name, arg->state);
+ 	return &dummy;
+ }
+--- a/usr.sbin/rpc.statd/stat_proc.c
++++ b/usr.sbin/rpc.statd/stat_proc.c
+@@ -38,6 +38,11 @@ __RCSID("$NetBSD: stat_proc.c,v 1.9 2018/01/23 21:06:2
+ __RCSID("$NetBSD: stat_proc.c,v 1.9 2018/01/23 21:06:26 sevan Exp $");
+ #endif
+ 
++#include <sys/types.h>
++#include <sys/socket.h>
++
++#include <netinet/in.h>
++
+ #include <errno.h>
+ #include <netdb.h>
+ #include <stdio.h>
+@@ -51,6 +56,89 @@ __RCSID("$NetBSD: stat_proc.c,v 1.9 2018/01/23 21:06:2
+ 
+ #include "statd.h"
+ 
++/* from_localhost ---------------------------------------------------------- */
++/*
++ * Purpose:	Tell whether a request came from this machine
++ * Returns:	TRUE for a loopback source, otherwise logs and returns FALSE
++ * Notes:	SM_MON, SM_UNMON, SM_UNMON_ALL and SM_SIMU_CRASH are the
++ *		interface of the local lock manager, which calls us on
++ *		"localhost".  statd is registered on the network, and these
++ *		took requests from anywhere: SM_MON made it call back any
++ *		host named in the request, and SM_SIMU_CRASH let anyone
++ *		advance our state and send notifications to every host.
++ */
++static int
++from_localhost(const char *fun_name, struct svc_req *req)
++{
++	const struct sockaddr *caller = svc_getrpccaller(req->rq_xprt)->buf;
++	const struct sockaddr_in *sin;
++	const struct sockaddr_in6 *sin6;
++
++	switch (caller->sa_family) {
++	case AF_INET:
++		sin = (const struct sockaddr_in *)caller;
++		if ((ntohl(sin->sin_addr.s_addr) >> IN_CLASSA_NSHIFT) ==
++		    IN_LOOPBACKNET)
++			return TRUE;
++		break;
++	case AF_INET6:
++		sin6 = (const struct sockaddr_in6 *)caller;
++		if (IN6_IS_ADDR_LOOPBACK(&sin6->sin6_addr))
++			return TRUE;
++		break;
++	}
++	syslog(LOG_WARNING, "%s: refused a request not from this host",
++	    fun_name);
++	return FALSE;
++}
++
++/* same_addr --------------------------------------------------------------- */
++/*
++ * Purpose:	Compare the addresses of two sockaddrs, not the ports
++ * Returns:	TRUE if they are the same
++ */
++static int
++same_addr(const struct sockaddr *a, const struct sockaddr *b)
++{
++
++	if (a->sa_family != b->sa_family)
++		return FALSE;
++	switch (a->sa_family) {
++	case AF_INET:
++		return memcmp(&((const struct sockaddr_in *)a)->sin_addr,
++		    &((const struct sockaddr_in *)b)->sin_addr,
++		    sizeof(struct in_addr)) == 0;
++	case AF_INET6:
++		return memcmp(&((const struct sockaddr_in6 *)a)->sin6_addr,
++		    &((const struct sockaddr_in6 *)b)->sin6_addr,
++		    sizeof(struct in6_addr)) == 0;
++	}
++	return FALSE;
++}
++
++/* from_host --------------------------------------------------------------- */
++/*
++ * Purpose:	Tell whether a request came from an address of the named host
++ * Returns:	TRUE if the caller is one of the addresses of name
++ * Notes:	SM_NOTIFY arrives from the network and names the host that
++ *		restarted.  Taking the name on trust let anyone have the
++ *		locks of a monitored client released.
++ */
++static int
++from_host(const char *name, struct svc_req *req)
++{
++	const struct sockaddr *caller = svc_getrpccaller(req->rq_xprt)->buf;
++	struct addrinfo *ai, *a;
++	int found = FALSE;
++
++	if (getaddrinfo(name, NULL, NULL, &ai) != 0)
++		return FALSE;
++	for (a = ai; a != NULL && !found; a = a->ai_next)
++		found = same_addr(a->ai_addr, caller);
++	freeaddrinfo(ai);
++	return found;
++}
++
+ /* sm_stat_1 --------------------------------------------------------------- */
+ /*
+  * Purpose:	RPC call to enquire if a host can be monitored
+@@ -97,6 +185,11 @@ sm_mon_1_svc(mon *arg, struct svc_req *req)
+ 	HostInfo *hp, h;
+ 	MonList *lp;
+ 
++	if (!from_localhost("sm_mon", req)) {
++		smres.res_stat = stat_fail;
++		smres.state = status_info.ourState;
++		return (&smres);
++	}
+ 	NO_ALARM;
+ 	if (debug) {
+ 		syslog(LOG_DEBUG, "monitor request for host %s",
+@@ -197,6 +290,10 @@ sm_unmon_1_svc(mon_id *arg, struct svc_req *req)
+ 	static sm_stat smres;
+ 	HostInfo *hp, h;
+ 
++	if (!from_localhost("sm_unmon", req)) {
++		smres.state = status_info.ourState;
++		return (&smres);
++	}
+ 	NO_ALARM;
+ 	if (debug) {
+ 		syslog(LOG_DEBUG, "un-monitor request for host %s",
+@@ -236,6 +333,10 @@ sm_unmon_all_1_svc(my_id *arg, struct svc_req *req)
+ {
+ 	static sm_stat smres;
+ 
++	if (!from_localhost("sm_unmon_all", req)) {
++		smres.state = status_info.ourState;
++		return (&smres);
++	}
+ 	NO_ALARM;
+ 	if (debug) {
+ 		syslog(LOG_DEBUG,
+@@ -243,7 +344,7 @@ sm_unmon_all_1_svc(my_id *arg, struct svc_req *req)
+ 		    arg->my_name, arg->my_prog, arg->my_vers, arg->my_proc);
+ 	}
+ 
+-	unmon_hosts();
++	unmon_hosts(arg);
+ 	sync_file();
+ 
+ 	smres.state = status_info.ourState;
+@@ -270,6 +371,8 @@ sm_simu_crash_1_svc(void *v, struct svc_req *req)
+ {
+ 	static char dummy;
+ 
++	if (!from_localhost("sm_simu_crash", req))
++		return (&dummy);
+ 	NO_ALARM;
+ 	if (debug)
+ 		syslog(LOG_DEBUG, "simu_crash called!!");
+@@ -321,6 +424,11 @@ sm_notify_1_svc(stat_chge *arg, struct svc_req *req)
+ 	lp = hp->monList;
+ 	if (!lp) /* We know this host, but have no outstanding requests. */
+ 		return (&dummy);
++	if (!from_host(arg->mon_name, req)) {
++		syslog(LOG_WARNING, "ignored a notification for host %s "
++		    "from another address", arg->mon_name);
++		return (&dummy);
++	}
+ 
+ 	sync_file();
+ 	pid = fork();
+--- a/usr.sbin/rpc.statd/statd.c
++++ b/usr.sbin/rpc.statd/statd.c
+@@ -548,10 +548,10 @@ void
+  * Notes:
+  */
+ void
+-unmon_hosts()
++unmon_hosts(my_id *idp)
+ {
+-	time_t now = time(NULL);
+-	walk_db(unmon_host, &now);
++	/* This passed a time_t * to do_unmon(), which took it for a my_id. */
++	walk_db(unmon_host, idp);
+ 	sync_file();
+ }
+ 
+--- a/usr.sbin/rpc.statd/statd.h
++++ b/usr.sbin/rpc.statd/statd.h
+@@ -108,7 +108,7 @@ void sync_file(void);
+ /* statd.c */
+ void notify_handler(int);
+ void sync_file(void);
+-void unmon_hosts(void);
++void unmon_hosts(my_id *);
+ void change_host(char *, HostInfo *);
+ HostInfo *find_host(char *, HostInfo *);
+ void reset_database(void);
+--- a/usr.sbin/rpcbind/security.c
++++ b/usr.sbin/rpcbind/security.c
+@@ -24,6 +24,8 @@
+ #include <rpcsvc/mount.h>
+ #include <rpcsvc/rquota.h>
+ #include <rpcsvc/nfs_prot.h>
++#include <rpcsvc/nlm_prot.h>
++#include <rpcsvc/sm_inter.h>
+ 
+ #ifdef YP
+ #include <rpcsvc/yp.h>
+@@ -275,6 +277,8 @@ check_callit(SVCXPRT *xprt, struct r_rmtcall_args *arg
+ 	case YPPASSWDPROG:
+ 	case NFS_PROGRAM:
+ 	case RQUOTAPROG:
++	case SM_PROG:
++	case NLM_PROG:
+ 		goto deny;
+ 	case YPPROG:
+ 		switch (args->rmt_proc) {
