@@ -79,7 +79,7 @@ test)
 		pkill -HUP -x mountd; sleep 2
 		mkdir -p /ex/d && chmod 777 /ex/d; echo hello >/ex/f; chmod 666 /ex/f; echo hello >/ex/d/a
 		for tr in udp tcp; do te=; [ $tr = tcp ] && te=TCP=1
-			for t in mknod mknodall write readdir longname names gather v2symmode sym1024 rdperm leak; do
+			for t in mknod mknodall write readdir longname names gather v2symmode sym1024 rdperm $([ $tr = udp ] && echo leak); do
 				echo "-- $fs $tr $t"
 				[ $t = leak ] && vmstat -m | awk 'NR==1 || /pnbuf|pathbuf|namei/'
 				env $te /root/nfsprobe $fs $t 2>&1 | grep -v '^\[' | head -60

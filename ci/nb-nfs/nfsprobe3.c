@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <nfs/rpcv2.h>
 #include <nfs/nfsproto.h>
@@ -130,6 +131,7 @@ static void srv(const char *fs){
 	tcp=getenv("TCP")!=NULL; memset(&sv,0,sizeof sv); sv.sin_family=AF_INET; sv.sin_len=sizeof sv; sv.sin_port=htons(2049); sv.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
 	rootfhlen=sizeof rootfh; if(getfh("/ex",rootfh,&rootfhlen)<0) err(1,"getfh");
 	cs=socket(AF_INET,tcp?SOCK_STREAM:SOCK_DGRAM,0);
+	if(tcp){ int one=1; setsockopt(cs,IPPROTO_TCP,TCP_NODELAY,&one,sizeof one); }
 	if(tcp&&connect(cs,(void*)&sv,sizeof sv)<0) err(1,"connect");
 	printf("transport %s (kernel nfsd, %s)\n",tcp?"tcp":"udp",fs);
 }
