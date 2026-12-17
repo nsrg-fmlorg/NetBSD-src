@@ -92,6 +92,7 @@ static int ca_tcp(void){
 	while(!last){ uint32_t h; int e=rdall(&h,4); if(e==-1){printf("  NO REPLY in 5s\n");return -1;} if(e)return -2;
 		h=ntohl(h); last=h>>31; h&=0x7fffffff; if(tot+(int)h>(int)sizeof r)return -2; if(rdall((char*)r+tot,h))return -2; tot+=h; }
 	rn=tot/4;
+	if(ntohl(r[0])!=xid){ printf("  xid %u, want %u: a reply to an earlier call\n",ntohl(r[0]),xid); }
 	if(ntohl(r[2])!=0){ printf("  MSG_DENIED rstat=%u w3=%u w4=%u\n",ntohl(r[2]),ntohl(r[3]),rn>4?ntohl(r[4]):0); return -3;}
 	int vl=ntohl(r[4]); rp=5+(vl+3)/4;
 	return ntohl(r[rp++]);
@@ -104,7 +105,7 @@ static int ca(void){ /* send, wait; returns accept_stat or -1 */
 		int e=rump_sys_poll(&pf,1,5000);
 		if(e<=0){printf("  NO REPLY in 5s\n");return -1;}
 		int l=rump_sys_recvfrom(cs,r,sizeof r,0,0,0);
-		if(l<0)return -2; rn=l/4; 
+		if(l<0)return -2; rn=l/4; if(ntohl(r[0])!=xid){ printf("  xid %u, want %u: dropped\n",ntohl(r[0]),xid); i--; continue; }
 	}
 	if(ntohl(r[2])!=0){ printf("  MSG_DENIED rstat=%u w3=%u w4=%u\n",ntohl(r[2]),ntohl(r[3]),rn>4?ntohl(r[4]):0); return -3;}
 	int vl=ntohl(r[4]); rp=5+(vl+3)/4;

@@ -19,8 +19,8 @@ jobs:
           git clone -q --filter=blob:none --no-checkout https://github.com/NetBSD/src.git $R/src
           cd $R/src && git checkout -q 3793889c9808638d5de229e77b4fb1b26e61f7a0
           git log -1 --format='%H %cI'
-          patch -p1 -F0 -f -i $GITHUB_WORKSPACE/ci/nb-nfs/a13.diff </dev/null | tee $R/apply.log
-          echo "hunks $(grep -c 'Hunk #' $R/apply.log), offset/fuzz/fail $(grep -ciE 'offset|fuzz|fail' $R/apply.log)"
+          patch -p1 -F0 -f --verbose -i $GITHUB_WORKSPACE/ci/nb-nfs/a13.diff </dev/null | tee $R/apply.log
+          echo "files $(grep -c '^patching file' $R/apply.log), hunks $(grep -c '^Hunk #' $R/apply.log), offset/fuzz/fail $(grep -ciE 'offset|fuzz|fail' $R/apply.log)"
           find . -name '*.rej' | wc -l; find . -name '*.orig' -delete
           git diff --stat | tail -1
           a=$(date +%s)

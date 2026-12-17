@@ -10,12 +10,14 @@ build)
 	uname -a
 	cd /root
 	cp $H/netbsd /root/netbsd
-	mkdir -p /root/bin
+	mkdir -p /root/bin /root/obj
 	for d in rpcbind rpc.statd rpc.lockd mountd; do
 		l=/root/log-build-$d.txt
-		( cd $H/gsrc/usr.sbin/$d && make NETBSDSRCDIR=$H/gsrc BSDSRCDIR=$H/gsrc MKMAN=no MKDEBUG=no USETOOLS=never obj dependall ) >$l 2>&1
-		echo "$d rc=$? warnings $(grep -c 'warning:' $l)"
-		f=$(find $H/gsrc/usr.sbin/$d -name $d -type f -perm -100 | head -1); cp $f /root/bin/
+		( cd $H/gsrc/usr.sbin/$d && make MAKEOBJDIRPREFIX=/root/obj NETBSDSRCDIR=$H/gsrc BSDSRCDIR=$H/gsrc MKMAN=no MKDEBUG=no MKIPSEC=yes USETOOLS=never obj dependall ) >$l 2>&1
+		rc=$?; echo "$d rc=$rc warnings $(grep -c 'warning:' $l)"
+		grep 'warning:' $l | head -5
+		[ $rc = 0 ] || { tail -25 $l; echo "daemon build failed: stopping, nothing is tested on stock daemons"; exit 1; }
+		f=$(find /root/obj -name $d -type f -perm -100 | head -1); [ -n "$f" ] || exit 1; cp $f /root/bin/
 	done
 	cc -O -Wall -o /root/nfst $H/nfst.c && cc -O -o /root/lk $H/lk.c
 	cc -g -std=gnu99 -w -DNETMODE -o /root/nfsprobe $H/nfsprobe3.c -lpthread
@@ -36,7 +38,9 @@ test)
 	say "what is loaded"
 	uname -a
 	sha256 /netbsd /usr/sbin/rpcbind /usr/sbin/rpc.statd /usr/sbin/rpc.lockd /usr/sbin/mountd >/root/now.sha
-	cmp /root/now.sha /root/installed.sha && echo "kernel and daemons are the built ones"
+	cmp /root/now.sha /root/installed.sha && echo "kernel and daemons are the built ones" || exit 1
+	for d in rpcbind rpc.statd rpc.lockd mountd; do cmp -s /usr/sbin/$d /usr/sbin/$d.11 && { echo "$d is the stock one: stopping"; exit 1; }; done
+	cmp -s /netbsd /netbsd.11 && { echo "stock kernel: stopping"; exit 1; }
 	sysctl -n kern.version | head -1
 	say "exports and daemons"
 	/etc/rc.d/syslogd restart >/dev/null 2>&1
@@ -84,6 +88,7 @@ test)
 				[ $t = leak ] && vmstat -m | awk 'NR==1 || /pnbuf|pathbuf|namei/'
 				env $te /root/nfsprobe $fs $t 2>&1 | grep -v '^\[' | head -60
 				[ $t = leak ] && vmstat -m | awk '/pnbuf|pathbuf|namei/'
+				[ $t = sym1024 ] && for f in /ex/L* /ex/M*; do [ -L $f ] && echo "  on $fs: $f target $(stat -f %z $f) bytes"; done
 				rm -rf /ex/L* /ex/M* /ex/s1 /ex/p711 /ex/n3* /ex/n4* /ex/cdev /ex/v2dev /ex/e* 2>/dev/null
 			done
 			echo "-- $fs $tr errs (LINK with a directory as the source)"
