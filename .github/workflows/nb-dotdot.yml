@@ -5,7 +5,7 @@ on:
     branches: [fable-review-1221-dotdot]
   workflow_dispatch:
 concurrency:
-  group: nb-dotdot
+  group: nb-dotdot-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   check:
