@@ -1,0 +1,122 @@
+name: netbsd-dotdot-final
+# The push only registers the workflow (the jobs are skipped); it runs on dispatch.
+on:
+  push:
+    branches: [fable-review-1221-dotdot]
+  workflow_dispatch:
+concurrency:
+  group: nb-dotdot2
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: trunk 3793889c9808 - distribution, kernels, rump vfs
+        run: |
+          set -e
+          R=$RUNNER_TEMP; K=$R/k; mkdir -p $K
+          git clone -q --filter=blob:none --no-checkout https://github.com/NetBSD/src.git $R/src
+          cd $R/src && git checkout -q 3793889c9808638d5de229e77b4fb1b26e61f7a0
+          git log -1 --format='%H %cI'
+          F="-U -m amd64 -j$(nproc) -O $R/obj -T $R/tools -w $R/nbmake-amd64 -D $R/dest"
+          V="-V MKDEBUG=no -V MKX11=no -V MKCOMPAT=no -V MKPROFILE=no -V MKLINT=no -V MKMAN=no -V MKHTML=no -V MKINFO=no -V MKNLS=no -V MKCATPAGES=no"
+          ./build.sh $F $V tools > $R/tools.log 2>&1 || { tail -40 $R/tools.log; exit 1; }
+          a=$(date +%s)
+          ./build.sh $F $V distribution > $R/dist.log 2>&1 || { echo "distribution rc!=0 (checkflist, as on 12-18?):"; grep -E 'checkflist|missing|extra' $R/dist.log | tail -5; }
+          echo "distribution $(( $(date +%s) - a )) s"; ls $R/dest/usr/tests | head; test -x $R/dest/usr/bin/atf-run
+          printf 'include "arch/amd64/conf/GENERIC"\noptions LOCKDEBUG\noptions DIAGNOSTIC\n' > sys/arch/amd64/conf/GENERIC_LD
+          kern() {  # kern CONF NAME
+            ./build.sh $F $V kernel=$1 > $R/kernel-$2.log 2>&1 || { tail -60 $R/kernel-$2.log; exit 1; }
+            echo "kernel $2: warnings $(grep -c 'warning:' $R/kernel-$2.log || true), in vfs_lookup.c $(grep 'warning:' $R/kernel-$2.log | grep -c vfs_lookup.c || true)"
+            cp $R/obj/sys/arch/amd64/compile/$1/netbsd $K/netbsd.$2; sha256sum $K/netbsd.$2
+          }
+          kern GENERIC stock
+          ap() { git checkout -q -- sys/kern/vfs_lookup.c; patch -f -p0 -F0 --verbose -i $GITHUB_WORKSPACE/ci/dd/$1 </dev/null | grep -E 'Hunk|patching'; git diff --stat -- sys/kern/vfs_lookup.c; }
+          ap dotdot-v5.diff
+          kern GENERIC v5; kern GENERIC_LD v5ld
+          $R/nbmake-amd64 -C sys/rump/librump/rumpvfs dependall > $R/rumpvfs.log 2>&1 || { tail -30 $R/rumpvfs.log; exit 1; }
+          cp $R/obj/sys/rump/librump/rumpvfs/librumpvfs.so.0.0 $K/; sha256sum $K/librumpvfs.so.0.0 $R/dest/usr/lib/librumpvfs.so.0.0
+          ap probe-v4.diff; kern GENERIC_LD p4ld
+          ap probe-v5.diff; kern GENERIC_LD p5ld
+          tar -C $R/dest -czf $K/dest.tgz . && ls -l $K
+      - uses: actions/upload-artifact@v4
+        with:
+          name: k
+          path: ${{ runner.temp }}/k
+          retention-days: 3
+  vm1:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: k
+          path: ci/dd/k
+      - run: rm -f ci/dd/k/dest.tgz ci/dd/k/librumpvfs.so.0.0; ls -l ci/dd/k
+      - uses: vmactions/netbsd-vm@v1
+        with:
+          release: "11.1"
+          mem: 4096
+          cpu: 4
+          usesh: true
+          sync: rsync
+          run: sh ci/dd/guest2.sh setup
+      - name: race probes, final GENERIC, LOCKDEBUG x 8 boots
+        run: |
+          G="sh $GITHUB_WORKSPACE/ci/dd/guest2.sh"
+          boot() {
+            ssh netbsd "$G install $1" || return 1
+            ssh netbsd 'shutdown -r now' || true
+            sleep 40
+            for i in $(seq 1 60); do ssh -o ConnectTimeout=10 netbsd 'uname -v' >/dev/null && return 0; sleep 10; done
+            return 1
+          }
+          run() { timeout ${3:-2400} ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=8 netbsd "$G $1 $2 $4" 2>&1 | tee -a out-$5.txt; }
+          for k in p4ld p5ld; do boot $k || { echo "no boot $k" | tee -a out-race.txt; for i in $(seq 1 60); do ssh -o ConnectTimeout=10 netbsd true && break; sleep 10; done; continue; }; run race $k 300 "" race; done
+          boot v5 && run final v5 2400 "" final
+          for n in 1 2 3 4 5 6 7 8; do boot v5ld && run ld v5ld 2400 $n ld; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm1
+          path: out-*.txt
+  vm2:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: k
+          path: ci/dd/k
+      - run: rm -f ci/dd/k/netbsd.p4ld ci/dd/k/netbsd.p5ld ci/dd/k/netbsd.v5ld; ls -l ci/dd/k
+      - uses: vmactions/netbsd-vm@v1
+        with:
+          release: "11.1"
+          mem: 6144
+          cpu: 4
+          usesh: true
+          sync: rsync
+          run: sh ci/dd/guest2.sh setup
+      - name: ATF, stock then v5
+        run: |
+          G="sh $GITHUB_WORKSPACE/ci/dd/guest2.sh"
+          for k in stock v5; do
+            ssh netbsd "$G install $k"; ssh netbsd 'shutdown -r now' || true; sleep 40
+            for i in $(seq 1 60); do ssh -o ConnectTimeout=10 netbsd 'uname -v' >/dev/null && break; sleep 10; done
+            timeout 9000 ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=8 netbsd "$G atf $k" > atf-$k.txt 2>&1
+            head -12 atf-$k.txt
+          done
+          grep -- ' -> ' atf-stock.txt | sort > s.res; grep -- ' -> ' atf-v5.txt | sort > f.res
+          echo "stock $(wc -l < s.res) cases, v5 $(wc -l < f.res) cases, differing lines:"; diff s.res f.res | head -40; echo "diff rc=$?"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm2
+          path: atf-*.txt
