@@ -1,0 +1,59 @@
+name: netbsd-dotdot-race-final
+# The push only registers the workflow (the job is skipped); it runs on dispatch.
+# Kernels come from the build job of nb-dotdot2 run 50763065236.
+on:
+  push:
+    branches: [fable-review-1221-dotdot]
+  workflow_dispatch:
+concurrency:
+  group: nb-dotdot4-${{ github.event_name }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  vm1:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: k
+          path: ci/dd/k
+          run-id: 50763065236
+          github-token: ${{ github.token }}
+      - run: rm -f ci/dd/k/dest.tgz ci/dd/k/librumpvfs.so.0.0; ls -l ci/dd/k
+      - uses: vmactions/netbsd-vm@v1
+        with:
+          release: "11.1"
+          mem: 4096
+          cpu: 4
+          usesh: true
+          sync: rsync
+          run: sh ci/dd/guest2.sh setup
+      - name: race probes (panic text kept), final GENERIC, LOCKDEBUG x 8 boots
+        run: |
+          G="sh $GITHUB_WORKSPACE/ci/dd/guest2.sh"
+          up() { for i in $(seq 1 60); do ssh -o ConnectTimeout=10 netbsd 'uname -v' >/dev/null 2>&1 && return 0; sleep 10; done; return 1; }
+          boot() {
+            ssh netbsd "$G install $1" || return 1
+            ssh netbsd 'shutdown -r now' || true
+            sleep 40; up
+          }
+          run() { timeout ${3:-2400} ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=8 netbsd "$G $1 $2 $4" 2>&1 | tee -a out-$5.txt; }
+          for k in p4ld p5ld; do
+            boot $k || { echo "no boot $k" | tee -a out-race.txt; up; continue; }
+            ssh netbsd 'sysctl -w ddb.onpanic=0 kern.dump_on_panic=0' | tee -a out-race.txt
+            run race $k 300 "" race || true
+            sleep 60; up || { echo "$k: no ssh after the probe" | tee -a out-race.txt; continue; }
+            ssh netbsd 'uname -v; sysctl kern.boottime; dmesg | grep -n -B2 -A30 -E "panic|lock error|uvm_fault|fatal"' 2>&1 | tee -a out-race.txt
+          done
+          boot v5 && run final v5 2400 "" final
+          for n in 1 2 3 4 5 6 7 8; do boot v5ld && run ld v5ld 2400 $n ld; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm1
+          path: out-*.txt
