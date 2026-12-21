@@ -43,9 +43,10 @@ jobs:
           for i in $(seq 1 60); do ssh -o ConnectTimeout=10 netbsd 'uname -v' && break; sleep 10; done
           ssh netbsd 'sysctl -w kern.dump_on_panic=0'
           timeout 600 ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4 netbsd "sh $GITHUB_WORKSPACE/ci/dd/guest.sh test v3" 2>&1 | tee out-v3c.txt || true
-          sleep 30
-          L=$(sudo find / -name '*.serial.log' 2>/dev/null | head -1); echo "serial log: $L"
-          sudo tail -c 6000 "$L" | tr -d '\r' | tee serial-tail.txt
+          sleep 60
+          for i in $(seq 1 60); do ssh -o ConnectTimeout=10 netbsd true && break; sleep 10; done
+          ssh netbsd 'sysctl kern.boottime; uptime; dmesg | grep -n -B4 -A40 -E "panic|locking against|lock error"' 2>&1 | tee serial-tail.txt
+          L=$(sudo find / -name '*.serial.log' 2>/dev/null | head -1); echo "serial log: $L $(sudo wc -c < "$L")" | tee -a serial-tail.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
