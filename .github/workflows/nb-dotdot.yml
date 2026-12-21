@@ -1,0 +1,68 @@
+name: netbsd-dotdot-nfs
+# The push only registers the workflow (the job is skipped); it runs on dispatch.
+on:
+  push:
+    branches: [fable-review-1221-dotdot]
+  workflow_dispatch:
+concurrency:
+  group: nb-dotdot
+  cancel-in-progress: true
+jobs:
+  check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: trunk 3793889c9808, GENERIC stock, with dotdot-v3, with dotdot-v4
+        run: |
+          set -e
+          R=$RUNNER_TEMP; K=$GITHUB_WORKSPACE/ci/dd/k; mkdir -p $K
+          git clone -q --filter=blob:none --no-checkout https://github.com/NetBSD/src.git $R/src
+          cd $R/src && git checkout -q 3793889c9808638d5de229e77b4fb1b26e61f7a0
+          git log -1 --format='%H %cI'
+          F="-U -m amd64 -j$(nproc) -O $R/obj -T $R/tools"
+          ./build.sh $F tools > $R/tools.log 2>&1 || { tail -40 $R/tools.log; exit 1; }
+          kern() {
+            ./build.sh $F kernel=GENERIC > $R/kernel-$1.log 2>&1 || { tail -60 $R/kernel-$1.log; exit 1; }
+            echo "kernel $1: warnings in vfs_lookup.c $(grep 'warning:' $R/kernel-$1.log | grep -c vfs_lookup.c || true)"
+            cp $R/obj/sys/arch/amd64/compile/GENERIC/netbsd $K/netbsd.$1; sha256sum $K/netbsd.$1
+          }
+          kern stock
+          for v in v3 v4; do
+            git checkout -q -- sys/kern/vfs_lookup.c
+            patch -f -p0 -F0 --verbose -i $GITHUB_WORKSPACE/ci/dd/dotdot-$v.diff </dev/null | grep -E 'Hunk|patching'
+            git diff --stat
+            kern $v
+          done
+          rm -rf $R/src $R/obj
+      - name: guest setup
+        uses: vmactions/netbsd-vm@v1
+        with:
+          release: "11.1"
+          mem: 4096
+          cpu: 4
+          usesh: true
+          sync: rsync
+          run: sh ci/dd/guest.sh setup
+      - name: stock, then v4, then v3 (v3 last, it is expected to panic)
+        run: |
+          boot() {
+            ssh netbsd "sh $GITHUB_WORKSPACE/ci/dd/guest.sh install $1"
+            ssh netbsd 'shutdown -r now' || true
+            sleep 40
+            for i in $(seq 1 60); do ssh -o ConnectTimeout=10 netbsd 'uname -v' && return 0; sleep 10; done
+            return 1
+          }
+          for k in stock v4 v3; do
+            boot $k || { echo "no boot $k"; exit 1; }
+            timeout 1500 ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4 netbsd "sh $GITHUB_WORKSPACE/ci/dd/guest.sh test $k" 2>&1 | tee out-$k.txt || true
+          done
+          sleep 60
+          for i in $(seq 1 60); do ssh -o ConnectTimeout=10 netbsd true && break; sleep 10; done
+          ssh netbsd "sh $GITHUB_WORKSPACE/ci/dd/guest.sh after" 2>&1 | tee out-after.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nb-dotdot
+          path: out-*.txt

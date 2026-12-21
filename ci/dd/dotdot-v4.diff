@@ -1,0 +1,98 @@
+--- sys/kern/vfs_lookup.c
++++ sys/kern/vfs_lookup.c
+@@ -1488,6 +1488,72 @@
+ 	return error;
+ }
+ 
++/*
++ * Lock the result of a ".." lookup, the parent of searchdir, without
++ * holding searchdir: ancestor before descendant, the order rename takes
++ * (genfs_rename_lock).  Locking the parent with the child held instead
++ * deadlocks against a rename of the child.
++ *
++ * Between unlocking searchdir and locking it again, a rename could move
++ * it under another parent; the lock on the old parent and then on
++ * searchdir would then be taken across two unrelated directories, and
++ * deadlock against a rename holding them the other way round.  Hold the
++ * file system's rename lock across the two vn_locks, as rename does, so
++ * that ".." of searchdir cannot change.  Nothing else is locked when it
++ * is taken, which is what rename requires of it too.  A RENAME lookup
++ * that locks the leaf comes from nfsrv_rename(), which holds the rename
++ * lock already for the lookup of the target; taking it again would be
++ * locking against itself.  do_sys_renameat() does not lock the leaf.
++ *
++ * DELETE and RENAME also look ".." up again with both locked: VOP_RMDIR
++ * uses the lookup results recorded in searchdir, and relies on the
++ * parent still containing searchdir, which is what makes rmdir of
++ * "x/.." fail with ENOTEMPTY.  If searchdir was removed meanwhile, that
++ * lookup fails, and so does this.  LOOKUP and CREATE decide nothing
++ * under the searchdir lock that this could invalidate: when the name
++ * exists, vn_open() only releases the directory.
++ *
++ * On error foundobj has been released and searchdir is locked again.
++ */
++static int
++lookup_lock_dotdot(struct vnode *searchdir, struct vnode **foundobjp,
++    struct componentname *cnp, int lktype)
++{
++	struct vnode *foundobj = *foundobjp, *again;
++	struct mount *mp = searchdir->v_mount;
++	const int dirlktype = VOP_ISLOCKED(searchdir);
++	const bool renamelock = cnp->cn_nameiop != RENAME;
++	int error;
++
++	VOP_UNLOCK(searchdir);
++	if (renamelock) {
++		error = VFS_RENAMELOCK_ENTER(mp);
++		if (error) {
++			vrele(foundobj);
++			*foundobjp = NULL;
++			vn_lock(searchdir, dirlktype | LK_RETRY);
++			return error;
++		}
++	}
++	vn_lock(foundobj, lktype | LK_RETRY);
++	vn_lock(searchdir, dirlktype | LK_RETRY);
++	if (cnp->cn_nameiop == DELETE || cnp->cn_nameiop == RENAME) {
++		error = VOP_LOOKUP(searchdir, &again, cnp);
++		if (error == 0) {
++			if (again != foundobj)
++				error = SET_ERROR(ENOENT);
++			vrele(again);
++		}
++		if (error) {
++			vput(foundobj);
++			*foundobjp = NULL;
++		}
++	}
++	if (renamelock)
++		VFS_RENAMELOCK_EXIT(mp);
++	return error;
++}
++
+ //////////////////////////////
+ 
+ /*
+@@ -1873,7 +1939,21 @@
+ 			(cnp->cn_flags & LOCKPARENT) == 0)) {
+ 			const int lktype = (cnp->cn_flags & LOCKSHARED) != 0 ?
+ 			    LK_SHARED : LK_EXCLUSIVE;
+-			vn_lock(foundobj, lktype | LK_RETRY);
++
++			if (searchdir_locked && searchdir != foundobj &&
++			    (cnp->cn_flags & ISDOTDOT) != 0) {
++				error = lookup_lock_dotdot(searchdir,
++				    &foundobj, cnp, lktype);
++				if (error) {
++					vput(searchdir);
++					searchdir = NULL;
++					ndp->ni_dvp = NULL;
++					ndp->ni_vp = NULL;
++					return error;
++				}
++			} else {
++				vn_lock(foundobj, lktype | LK_RETRY);
++			}
+ 		}
+ 	}
+ 
